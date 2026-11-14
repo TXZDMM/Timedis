@@ -52,6 +52,21 @@ public class AboutForm : Form
         AddLabel(x, y, w, "一款面向教学 / 课堂投影场景的轻量级桌面时钟：透明悬浮、防误关、" +
                           "命令行控制、全维度外观自定义、四角快捷定位、配置持久化。", 9f, FontStyle.Regular, Color.FromArgb(40, 40, 40));
         y += 46;
+        AddLabel(x, y, w, "官网：", 9.5f, FontStyle.Bold, Color.Black);
+        var website = new LinkLabel
+        {
+            Text = "https://txzdmm.github.io/site/",
+            Location = new Point(x + 48, y),
+            AutoSize = true,
+            LinkColor = Color.FromArgb(0, 88, 208),
+        };
+        website.LinkClicked += (s, e) =>
+        {
+            try { Process.Start(new ProcessStartInfo("https://txzdmm.github.io/site/") { UseShellExecute = true }); }
+            catch (Exception ex) { ConfigStore.Log("官网链接打开失败：" + ex.Message); }
+        };
+        Controls.Add(website);
+        y += 26;
         y = AddSeparator(y);
 
         // 意见反馈
@@ -85,8 +100,8 @@ public class AboutForm : Form
         y += 22;
         string cmds =
             "  timedis                    启动时钟\n" +
-            "  timedis -exit / -e         退出运行中的时钟\n" +
-            "  timedis -settings / -s     打开设置面板\n" +
+            "  timedis exit               退出运行中的时钟（兼容 -exit / -e）\n" +
+            "  timedis setting            打开设置面板（兼容 -settings / -s）\n" +
             "  timedis -pierce [on|off]   鼠标穿透（缺省=切换）\n" +
             "  timedis -top [on|off]      始终置顶\n" +
             "  timedis -sec [on|off]      显示秒数\n" +
@@ -95,6 +110,9 @@ public class AboutForm : Form
             "  timedis -pos 左上|右上|左下|右下  四角定位\n" +
             "  timedis -opacity 10~100    窗口透明度\n" +
             "  timedis -fontsize 12~288   字体大小（像素）\n" +
+            "  timedis testclock         测试第一条提醒\n" +
+            "  timedis avoid [on|off]   鼠标躲避\n" +
+            "  timedis pause10/120      暂停提醒\n" +
             "  timedis -help / -h         显示帮助";
         AddCmdBlock(x, y, w, cmds);
         y += 190;

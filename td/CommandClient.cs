@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Text;
 using System.Threading;
+using System.Security.Cryptography;
 
 namespace Timedis;
 
@@ -19,6 +20,9 @@ public enum Cmd
     SetAutoStart = 9,     // data: 1/0
     Toggle24Hour = 10,    // data: 1=24h 0=12h
     SetScreen = 11,       // data: 屏幕索引
+        TestClock = 12,
+        ToggleAvoidance = 13,
+        PauseClock = 14,     // data: 10=10分钟 120=120分钟 -1=当天
 }
 
 /// <summary>
@@ -27,9 +31,19 @@ public enum Cmd
 /// </summary>
 public static class CommandClient
 {
-    public const string WindowTitle = "TimedisClock";
+    public static readonly string InstanceKey = CreateInstanceKey();
+    public static readonly string WindowTitle = "TimedisClock_" + InstanceKey;
     private const string CmdMessageName = "TimedisCommandMessage";
     private static uint? _msgId;
+
+    private static string CreateInstanceKey()
+    {
+        string path;
+        try { path = Process.GetCurrentProcess().MainModule?.FileName ?? AppDomain.CurrentDomain.BaseDirectory; }
+        catch { path = AppDomain.CurrentDomain.BaseDirectory; }
+        byte[] bytes = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
+        return BitConverter.ToString(bytes, 0, 6).Replace("-", "");
+    }
 
     /// <summary>发送命令。返回 false 表示未找到运行中的时钟实例。</summary>
     public static bool Send(Cmd cmd, int data = -1)

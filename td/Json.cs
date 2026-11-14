@@ -35,16 +35,61 @@ internal static class JsonMini
         AppendNumber(sb, "ScreenIndex", c.ScreenIndex.ToString(CultureInfo.InvariantCulture), false);
         AppendBool(sb, "Topmost", c.Topmost, false);
         AppendBool(sb, "MousePierce", c.MousePierce, false);
-        AppendBool(sb, "AutoStart", c.AutoStart, true);
+        AppendBool(sb, "AutoStart", c.AutoStart, false);
+        AppendBool(sb, "ClockNoticeFromLeft", c.ClockNoticeFromLeft, false);
+        AppendBool(sb, "MouseAvoidance", c.MouseAvoidance, false);
+        AppendBool(sb, "NoticeMovesClock", c.NoticeMovesClock, false);
+        AppendNumber(sb, "MouseAvoidanceDelaySeconds", c.MouseAvoidanceDelaySeconds.ToString(CultureInfo.InvariantCulture), false);
+        AppendNumber(sb, "MouseAvoidanceTileSize", c.MouseAvoidanceTileSize.ToString(CultureInfo.InvariantCulture), false);
+        AppendBool(sb, "AllowMultipleInstances", c.AllowMultipleInstances, false);
+        AppendBool(sb, "ShowAmPm", c.ShowAmPm, false);
+        AppendBool(sb, "ShowDate", c.ShowDate, false);
+        AppendString(sb, "DatePosition", c.DatePosition.ToString(), false);
+        AppendBool(sb, "ShowYear", c.ShowYear, false);
+        AppendBool(sb, "ShowMonth", c.ShowMonth, false);
+        AppendBool(sb, "ShowDay", c.ShowDay, false);
+        AppendBool(sb, "AllowOffscreenText", c.AllowOffscreenText, false);
+        AppendString(sb, "ClockTextAlign", c.ClockTextAlign.ToString(), false);
+        AppendString(sb, "DateTextAlign", c.DateTextAlign.ToString(), false);
+        AppendString(sb, "TimeCalibration", c.TimeCalibration.ToString(), false);
+        AppendString(sb, "TimeServer", c.TimeServer, false);
+        AppendString(sb, "TemporaryDisabledUntil", c.TemporaryDisabledUntil.ToString("o", CultureInfo.InvariantCulture), false);
+        AppendString(sb, "DisabledForDate", c.DisabledForDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), false);
+        sb.Append("  \"ClockRules\": [");
+        for (int i = 0; i < c.ClockRules.Count; i++)
+        {
+            var rule = c.ClockRules[i];
+            if (i > 0) sb.Append(',');
+            sb.Append("{\"DayMode\":\"").Append(rule.DayMode).Append("\",\"SpecificDate\":\"")
+                .Append(rule.SpecificDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+                .Append("\",\"TimeMinutes\":").Append(rule.TimeMinutes.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"Text\":\"").Append(Escape(rule.Text)).Append("\",\"TextColorArgb\":")
+                .Append(rule.TextColorArgb.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"DisplaySeconds\":").Append(rule.DisplaySeconds.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"RepeatMode\":\"").Append(rule.RepeatMode)
+                .Append("\",\"PlaySound\":").Append(rule.PlaySound ? "true" : "false")
+                .Append(",\"LastTriggeredDate\":\"")
+                .Append(rule.LastTriggeredDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).Append("\"}");
+        }
+        sb.AppendLine("]");
         sb.Append('}');
         return sb.ToString();
+    }
+
+    public static string SerializeClockRules(System.Collections.Generic.List<ClockRule> rules)
+    {
+        var config = new AppConfig { ClockRules = rules };
+        return SerializeConfig(config);
     }
 
     public static AppConfig DeserializeConfig(string json)
     {
         var c = new AppConfig();
         if (string.IsNullOrEmpty(json)) return c;
-        foreach (Match m in Regex.Matches(json,
+        // 只解析顶层字段：ClockRules 数组里的条目字段（如 TextColorArgb）不能反过来覆盖顶层配置
+        int rulesIndex = json.IndexOf("\"ClockRules\"", StringComparison.Ordinal);
+        string topLevel = rulesIndex > 0 ? json.Substring(0, rulesIndex) : json;
+        foreach (Match m in Regex.Matches(topLevel,
             "\"([A-Za-z0-9_]+)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?|true|false|null)"))
         {
             string key = m.Groups[1].Value;
@@ -74,9 +119,59 @@ internal static class JsonMini
                     case "Topmost": c.Topmost = ParseBool(raw, c.Topmost); break;
                     case "MousePierce": c.MousePierce = ParseBool(raw, c.MousePierce); break;
                     case "AutoStart": c.AutoStart = ParseBool(raw, c.AutoStart); break;
+                    case "ClockNoticeFromLeft": c.ClockNoticeFromLeft = ParseBool(raw, c.ClockNoticeFromLeft); break;
+                    case "MouseAvoidance": c.MouseAvoidance = ParseBool(raw, c.MouseAvoidance); break;
+                    case "NoticeMovesClock": c.NoticeMovesClock = ParseBool(raw, c.NoticeMovesClock); break;
+                    case "MouseAvoidanceDelaySeconds": c.MouseAvoidanceDelaySeconds = ParseInt(raw, c.MouseAvoidanceDelaySeconds); break;
+                    case "MouseAvoidanceTileSize": c.MouseAvoidanceTileSize = ParseInt(raw, c.MouseAvoidanceTileSize); break;
+                    case "AllowMultipleInstances": c.AllowMultipleInstances = ParseBool(raw, c.AllowMultipleInstances); break;
+                    case "ShowAmPm": c.ShowAmPm = ParseBool(raw, c.ShowAmPm); break;
+                    case "ShowDate": c.ShowDate = ParseBool(raw, c.ShowDate); break;
+                    case "DatePosition": { string s = ParseString(raw); if (Enum.TryParse(s, true, out DatePosition pos)) c.DatePosition = pos; break; }
+                    case "ShowYear": c.ShowYear = ParseBool(raw, c.ShowYear); break;
+                    case "ShowMonth": c.ShowMonth = ParseBool(raw, c.ShowMonth); break;
+                    case "ShowDay": c.ShowDay = ParseBool(raw, c.ShowDay); break;
+                    case "AllowOffscreenText": c.AllowOffscreenText = ParseBool(raw, c.AllowOffscreenText); break;
+                    case "ClockTextAlign": { string s = ParseString(raw); if (Enum.TryParse(s, true, out TextAlignMode align)) c.ClockTextAlign = align; break; }
+                    case "DateTextAlign": { string s = ParseString(raw); if (Enum.TryParse(s, true, out TextAlignMode align)) c.DateTextAlign = align; break; }
+                    case "TimeCalibration": { string s = ParseString(raw); if (Enum.TryParse(s, true, out TimeCalibrationMode mode)) c.TimeCalibration = mode; break; }
+                    case "TimeServer": c.TimeServer = ParseString(raw); break;
+                    case "TemporaryDisabledUntil": { DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime until); c.TemporaryDisabledUntil = until; break; }
+                    case "DisabledForDate": { DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime disabledDate); c.DisabledForDate = disabledDate; break; }
                 }
             }
             catch { /* 单个字段解析失败跳过，不影响其他字段 */ }
+        }
+        var rulesMatch = Regex.Match(json, "\"ClockRules\"\\s*:\\s*\\[(.*?)]", RegexOptions.Singleline);
+        if (rulesMatch.Success)
+        {
+            foreach (Match item in Regex.Matches(rulesMatch.Groups[1].Value, "\\{([^{}]*)\\}"))
+            {
+                var rule = new ClockRule();
+                foreach (Match field in Regex.Matches(item.Groups[1].Value,
+                    "\"([A-Za-z0-9_]+)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?|true|false|null)"))
+                {
+                    string key = field.Groups[1].Value, raw = field.Groups[2].Value;
+                    try
+                    {
+                        switch (key)
+                        {
+                            case "DayMode": Enum.TryParse(ParseString(raw), true, out ClockDayMode day); rule.DayMode = day; break;
+                            case "SpecificDate": DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date); if (date != DateTime.MinValue) rule.SpecificDate = date; break;
+                            case "TimeMinutes": rule.TimeMinutes = ParseInt(raw, rule.TimeMinutes); break;
+                            case "Text": rule.Text = ParseString(raw); break;
+                            case "TextColorArgb": rule.TextColorArgb = ParseInt(raw, rule.TextColorArgb); break;
+                            case "DisplaySeconds": rule.DisplaySeconds = ParseInt(raw, rule.DisplaySeconds); break;
+                            case "RepeatMode": Enum.TryParse(ParseString(raw), true, out ClockRepeatMode repeat); rule.RepeatMode = repeat; break;
+                            case "PlaySound": rule.PlaySound = ParseBool(raw, rule.PlaySound); break;
+                            case "LastTriggeredDate": DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime last); rule.LastTriggeredDate = last;
+                                break;
+                        }
+                    }
+                    catch { }
+                }
+                c.ClockRules.Add(rule);
+            }
         }
         return c;
     }
