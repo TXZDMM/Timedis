@@ -1,40 +1,52 @@
 # Timedis
 
-课堂用轻量级桌面时钟（Windows / C# WinForms / .NET Framework 4.8）。
+课堂用轻量级桌面时钟（Windows / C# WinForms / .NET Framework 4.0–4.8）。无边框、不占任务栏、自绘无闪烁，支持定时提醒、外观自定义、鼠标穿透与躲避、命令行控制，适合投影或讲台电脑常驻显示。解压即用，配置写在 exe 同级的 `data time\` 里，不写注册表。
 
-无边框、无任务栏图标、自绘无闪烁，支持命令行控制、定时提醒、鼠标躲避与开机自启，适合投影或讲台电脑常驻显示。
+本仓库包含两个版本：
 
-## 特性
-
-- 时钟文字：字体、字号、字重、颜色、描边、背景与不透明度、窗口透明度与缩放
-- 位置：多屏选择、四角一键定位、坐标微调、时钟文字与年月日文字各自独立对齐
-- 提醒：按天 / 工作日 / 指定日期定时弹出，面板按文字长度自适应、带缓动拉出，默认不移动时钟
-- 防打扰：鼠标躲避（缩成小方块）、鼠标穿透、定时置顶
-- 守护：单实例、防误关、崩溃日志、可选 HTTP 时间校准
-- 命令行：`timedis exit` / `timedis setting` / `timedis -pierce` / `timedis testclock` 等
+| 版本 | 目录 | 当前版本 | 说明 |
+| --- | --- | --- | --- |
+| 正式版 | `source/Timedis/` | 1.0.4 | 稳定版，日常使用选这个 |
+| 试验版（BATE） | `source/TIMEDIS BATE 版/` | 1.1.0 | 多一组还在打磨的功能（置顶提升、横幅滚动、逐字拉出、提醒后执行命令等），可同机共存 |
 
 ## 目录
 
 ```
-td/            工程目录（源码、app.manifest、README）
-td/README.md   完整功能说明与命令行手册
+source/Timedis/          正式版源码（build.ps1、README.md、td/）
+source/TIMEDIS BATE 版/   试验版源码（build.ps1、README.md、td/）
+release/                 已编译成品，两个版本各 5 个框架
 ```
+
+## 成品
+
+`release/` 下按 `产品名 版本号_.NET最低要求_最低系统_架构.exe` 命名：
+
+| 文件 | 适用系统 |
+| --- | --- |
+| `*_.NET4.0_*.exe` | 装了 .NET Framework 4.0 及以上的电脑（兼容面最广，Win7 老机器优先选这个） |
+| `*_.NET4.5_*.exe` | 装了 4.5 / 4.5.1 / 4.5.2 及以上 |
+| `*_.NET4.6_*.exe` | 装了 4.6 / 4.6.1 / 4.6.2 及以上 |
+| `*_.NET4.7_*.exe` | 装了 4.7 / 4.7.1 / 4.7.2 及以上 |
+| `*_.NET4.8_*.exe` | 装了 4.8（Win10 1809 以后与 Win11 默认自带） |
+
+同一个版本号下这五个 exe 功能完全一致，只是编译时引用的框架不同：低版本可以在高版本框架上运行，反之不行。不确定装了什么框架时，直接选数字最小的那个；双击提示缺少 .NET Framework 就换数字更大的再试。
+
+两版相互独立，配置不通用。每个 exe 旁边要有同名的 `.exe.config`，一起解压即可。
 
 ## 构建
 
-需要 .NET SDK（目标框架 net48，无第三方依赖）：
+需要 .NET SDK（4.8 或更高）：
 
 ```powershell
-cd td
-dotnet build -c Release
-dotnet publish -c Release -o ..\dist -p:DebugType=None -p:DebugSymbols=false
+powershell -ExecutionPolicy Bypass -File .\source\Timedis\build.ps1
+powershell -ExecutionPolicy Bypass -File ".\source\TIMEDIS BATE 版\build.ps1"
 ```
 
-发布目录即绿色版：`timedis.exe` 与 `timedis.exe.config`，首次运行会在 exe 同级创建 `data time\` 保存配置。
-
-运行时数据（`data time\`、`clock.json`、日志、`bin`/`obj`）已在 `.gitignore` 中排除，仓库只含源码。
+每个脚本一次编译 net40 / net45 / net46 / net47 / net48 五个目标，产物按 `release\` 的命名规则落在各自 `dist\` 下。Linux 上也能交叉编译，但没有验证过运行。
 
 ## 说明
 
-- 仓库只提交源码与文档，不含任何运行时配置、日志或构建产物。
-- 完整功能说明、命令行参数、配置项与构建细节见 `td/README.md`。
+- 仓库只提交源码、文档与已编译成品，不含任何运行时的配置、日志或个人数据。
+- 完整功能说明、命令行参数、配置项见 `source/Timedis/td/README.md`；试验版差异见 `source/TIMEDIS BATE 版/README.md`。
+- 正式版与试验版使用不同的程序名（`timedis.exe` / `timedis_beta.exe`）与互斥区，可装在同一台机器上。
+- 两版暂未附带许可证文件（LICENSE）。

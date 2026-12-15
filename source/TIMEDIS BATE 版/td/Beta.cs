@@ -1,0 +1,155 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Media;
+using System.Windows.Forms;
+
+namespace Timedis;
+
+/// <summary>Beta 版专用能力：自定义提示音、完成命令、窗口状态检测、文本换行</summary>
+internal static class Beta
+{
+    private static SoundPlayer? _player;
+
+    /// <summary>自定义提示音：userdata 目录下的音频文件；为空或不存在时回退内置提示音</summary>
+    public static void PlaySound(AppConfig cfg) => PlaySound(cfg.CustomSoundFile);
+
+    /// <summary>按每条提醒配置播放提示音</summary>
+    public static void PlaySound(string? soundFile)
+    {
+        string name = (soundFile ?? "").Trim();
+        if (name.Length == 0)
+        {
+            SystemSounds.Exclamation.Play();
+            return;
+        }
+        string path = Path.Combine(AppConfig.UserDataDir, name);
+        if (!File.Exists(path))
+        {
+            ConfigStore.Log("自定义提示音不存在，回退内置音：" + path);
+            SystemSounds.Exclamation.Play();
+            return;
+        }
+        try
+        {
+            _player?.Dispose();
+            _player = new SoundPlayer(path);
+            _player.Play();
+        }
+        catch (Exception ex)
+        {
+            ConfigStore.Log("播放自定义提示音失败：" + ex.Message);
+            SystemSounds.Exclamation.Play();
+        }
+    }
+
+    /// <summary>提醒结束后执行命令行（可选管理员）</summary>
+    public static void RunCommand(AppConfig cfg) => RunCommand(cfg.CmdText, cfg.CmdAsAdmin);
+
+    /// <summary>按每条提醒配置执行命令行</summary>
+    public static void RunCommand(string? cmdText, bool asAdmin, bool isTest = false)
+    {
+        string cmd = (cmdText ?? "").Trim();
+        if (cmd.Length == 0)
+        {
+            if (isTest) ConfigStore.Log("提醒后命令为空，测试跳过");
+            return;
+        }
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c " + cmd,
+                UseShellExecute = asAdmin,
+                CreateNoWindow = !asAdmin,
+                WindowStyle = asAdmin ? ProcessWindowStyle.Normal : ProcessWindowStyle.Hidden,
+                WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
+            };
+            if (asAdmin) psi.Verb = "runas";
+            Process.Start(psi);
+            ConfigStore.Log((isTest ? "测试已执行提醒后命令：" : "已执行提醒后命令：") + cmd + (asAdmin ? "（管理员）" : ""));
+        }
+        catch (Exception ex)
+        {
+            ConfigStore.Log("执行提醒后命令失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>前景窗口是否占满所在显示器（全屏应用判定）；桌面/托盘窗口不算</summary>
+    public static bool IsFullscreen(IntPtr hwnd, out Rectangle rect)
+    {
+        rect = Rectangle.Empty;
+        if (hwnd == IntPtr.Zero || !Native.IsWindowVisible(hwnd)) return false;
+        if (!Native.GetWindowRect(hwnd, out Native.RECT r)) return false;
+        rect = new Rectangle(r.Left, r.Top, r.Width, r.Height);
+        var screen = Screen.FromHandle(hwnd);
+        var b = screen.Bounds;
+        return Math.Abs(rect.Left - b.Left) <= 2 && Math.Abs(rect.Top - b.Top) <= 2
+               && Math.Abs(rect.Width - b.Width) <= 2 && Math.Abs(rect.Height - b.Height) <= 2;
+    }
+
+    /// <summary>是否"铺满工作区"：最大化窗口、全屏阅读、带黑边放映都属于这一类</summary>
+    public static bool CoversWorkArea(IntPtr hwnd, out Rectangle rect)
+    {
+        rect = Rectangle.Empty;
+        if (hwnd == IntPtr.Zero || !Native.IsWindowVisible(hwnd)) return false;
+        if (!Native.GetWindowRect(hwnd, out Native.RECT r)) return false;
+        rect = new Rectangle(r.Left, r.Top, r.Width, r.Height);
+        var wa = Screen.FromHandle(hwnd).WorkingArea;
+        if (rect.Width < wa.Width * 0.95 || rect.Height < wa.Height * 0.95) return false;
+        return rect.Left <= wa.Left + 2 && rect.Top <= wa.Top + 2
+               && rect.Right >= wa.Right - 2 && rect.Bottom >= wa.Bottom - 2;
+    }
+
+    /// <summary>按像素宽度把文本拆成多行：中文可逐字断，英文单词尽量整体换行不拆开</summary>
+    public static List<string> WrapLines(Graphics g, string text, Font font, float maxWidth)
+    {
+        var lines = new List<string>();
+        if (string.IsNullOrEmpty(text) || maxWidth <= 0)
+        {
+            if (text != null) lines.Add(text);
+            return lines;
+        }
+        var sb = new System.Text.StringBuilder();
+        foreach (char c in text)
+        {
+            if (c == '\n')
+            {
+                lines.Add(sb.ToString());
+                sb.Clear();
+                continue;
+            }
+            if (sb.Length > 0)
+            {
+                float curW = g.MeasureString(sb.ToString(), font).Width;
+                float charW = g.MeasureString(c.ToString(), font).Width;
+                if (curW + charW > maxWidth)
+                {
+                    string cur = sb.ToString();
+                    int cut = cur.Length;
+                    // 英文单词不拆：若溢出点前面最后一个空格之后全是 ASCII 字母数字…
+                    int sp = cur.LastIndexOf(' ');
+                    if (sp > 0 && sp >= cur.Length / 2)
+                    {
+                        bool asciiTail = true;
+                        for (int i = sp + 1; i < cur.Length; i++)
+                        {
+                            char tc = cur[i];
+                            if (tc > 0x7F || !char.IsLetterOrDigit(tc)) { asciiTail = false; break; }
+                        }
+                        if (asciiTail) cut = sp;
+                    }
+                    lines.Add(cur.Substring(0, cut).TrimEnd());
+                    sb.Clear();
+                    sb.Append(cur.Substring(cut).TrimStart());
+                }
+            }
+            sb.Append(c);
+        }
+        if (sb.Length > 0) lines.Add(sb.ToString());
+        return lines;
+    }
+}

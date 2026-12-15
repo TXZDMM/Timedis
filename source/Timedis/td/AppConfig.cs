@@ -1,0 +1,345 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Collections.Generic;
+
+namespace Timedis;
+
+/// <summary>位置预设：TL=左上 TR=右上 BL=左下 BR=右下 None=自定义坐标</summary>
+public enum PositionPreset
+{
+    None,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+public enum ClockDayMode { EveryDay, Weekdays, SpecificDate }
+public enum ClockRepeatMode { Repeat, Once, Disabled }
+public enum TimeCalibrationMode { System, DefaultServer, CustomServer }
+public enum DatePosition { Left, Right, Top, Bottom }
+public enum TextAlignMode { Left, Center, Right }
+
+/// <summary>定时提醒规则</summary>
+public class ClockRule
+{
+    public ClockDayMode DayMode { get; set; } = ClockDayMode.EveryDay;
+    public DateTime SpecificDate { get; set; } = DateTime.Today;
+    public int TimeMinutes { get; set; }
+    public string Text { get; set; } = "上课啦";
+    public int DisplaySeconds { get; set; } = 5;
+    public ClockRepeatMode RepeatMode { get; set; } = ClockRepeatMode.Disabled;
+    public bool PlaySound { get; set; } = true;
+    public DateTime LastTriggeredDate { get; set; } = DateTime.MinValue;
+}
+
+/// <summary>全部可持久化配置项</summary>
+public class AppConfig
+{
+    // 时间显示
+    public bool ShowSeconds { get; set; } = false;
+    public bool Use24Hour { get; set; } = true;
+
+    // 外观
+    public string FontName { get; set; } = "Microsoft YaHei UI";
+    public float FontSize { get; set; } = 48f;
+    public bool FontBold { get; set; } = true;
+    public int TextColorArgb { get; set; } = Color.White.ToArgb();
+    public int OutlineColorArgb { get; set; } = Color.Black.ToArgb();
+    public int OutlineWidth { get; set; } = 0;
+    public int BgColorArgb { get; set; } = Color.Black.ToArgb();
+    public int BgAlpha { get; set; } = 100;
+    public int Opacity { get; set; } = 100;
+    public int WindowScalePercent { get; set; } = 100;
+    public int WindowWidth { get; set; } = 0;
+    public int WindowHeight { get; set; } = 0;
+
+    // 位置
+    public PositionPreset Position { get; set; } = PositionPreset.None;
+    public int WindowX { get; set; } = -1;
+    public int WindowY { get; set; } = -1;
+    public int ScreenIndex { get; set; } = 0;
+
+    // 功能
+    public bool Topmost { get; set; } = true;
+    public bool MousePierce { get; set; } = false;
+    public bool AutoStart { get; set; } = true;
+    public bool ClockNoticeFromLeft { get; set; } = true;
+    public bool NoticeMovesClock { get; set; } = false;
+    public bool MouseAvoidance { get; set; } = false;
+    public int MouseAvoidanceDelaySeconds { get; set; } = 4;
+    public int MouseAvoidanceTileSize { get; set; } = 56;
+    public bool AllowMultipleInstances { get; set; } = false;
+    public bool ShowAmPm { get; set; } = false;
+    public bool ShowDate { get; set; } = false;
+    public DatePosition DatePosition { get; set; } = DatePosition.Right;
+    public bool ShowYear { get; set; } = true;
+    public bool ShowMonth { get; set; } = true;
+    public bool ShowDay { get; set; } = true;
+    public bool ShowWeekday { get; set; } = false;
+    public bool AllowOffscreenText { get; set; } = false;
+    public TextAlignMode ClockTextAlign { get; set; } = TextAlignMode.Left;
+    public TextAlignMode DateTextAlign { get; set; } = TextAlignMode.Left;
+    public TimeCalibrationMode TimeCalibration { get; set; } = TimeCalibrationMode.System;
+    public string TimeServer { get; set; } = "https://cn.bing.com";
+    public DateTime TemporaryDisabledUntil { get; set; } = DateTime.MinValue;
+    public DateTime DisabledForDate { get; set; } = DateTime.MinValue;
+
+    // OLED 防烧屏：显示内容 ±1~2px 随机微偏移（LCD 无需开启…
+    public bool PixelShiftEnabled { get; set; } = false;
+    public int PixelShiftAmplitude { get; set; } = 1;
+    public int PixelShiftIntervalSeconds { get; set; } = 60;
+    public List<ClockRule> ClockRules { get; set; } = new();
+
+    public Color TextColor => Color.FromArgb(TextColorArgb);
+
+    public Color OutlineColor => Color.FromArgb(OutlineColorArgb);
+
+    public Color BackgroundColor => Color.FromArgb((BgAlpha * 255 / 100) << 24 | (BgColorArgb & 0xFFFFFF));
+}
+
+/// <summary>配置读写：固定放在 exe 同级 data time 目录（便携设计，配置跟着程序走）</summary>
+public static class ConfigStore
+{
+    private static readonly string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data time");
+    private static readonly string FilePath = Path.Combine(Dir, "set setting.json");
+    private static readonly string BackupPath = Path.Combine(Dir, "set setting.json.bak");
+    private static readonly string LegacyClockPath = Path.Combine(Dir, "clock.json");
+    private static readonly string LogFilePath = Path.Combine(Dir, "log.txt");
+
+    private static readonly object _logLock = new object();
+    private static bool _failureNotified;
+
+    public static string DataDir => Dir;
+    public static string ConfigPath => FilePath;
+    public static string LogPath => LogFilePath;
+
+    /// <summary>保存失败时触发一次（同一段失败期只通知一次），用于界面提示</summary>
+    public static event Action<string>? SaveFailed;
+
+    /// <summary>目录是否可写（真实写一个探测文件再删除）</summary>
+    public static bool ProbeWritable()
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            string probe = Path.Combine(Dir, ".write_test_" + System.Diagnostics.Process.GetCurrentProcess().Id);
+            File.WriteAllText(probe, "ok");
+            string read = File.ReadAllText(probe);
+            File.Delete(probe);
+            return read == "ok";
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static AppConfig Load()
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            if (File.Exists(FilePath))
+            {
+                try
+                {
+                    var cfg = JsonMini.DeserializeConfig(File.ReadAllText(FilePath));
+                    MigrateLegacyClockFile(cfg);
+                    return Sanitize(cfg);
+                }
+                catch (Exception ex)
+                {
+                    // 损坏隔离：先改名保全现场，再尝试用 .bak 恢复，最后才退回默认
+                    string stamp = DateTime.Now.ToString("yyyyMMddHHmmss");
+                    try
+                    {
+                        File.Move(FilePath, FilePath + ".corrupt-" + stamp);
+                        Log("配置文件损坏，已隔离为 " + FilePath + ".corrupt-" + stamp + "：" + ex.Message);
+                    }
+                    catch (Exception moveEx)
+                    {
+                        Log("配置文件损坏且无法隔离（" + moveEx.Message + "）：" + ex.Message);
+                    }
+                    var recovered = TryLoadBackup();
+                    if (recovered != null)
+                    {
+                        try { Save(recovered); } catch { }
+                        return Sanitize(recovered);
+                    }
+                    var freshCfg = new AppConfig();
+                    try { Save(freshCfg); } catch { }
+                    Log("配置无法恢复，已使用默认设置重新生成");
+                    return freshCfg;
+                }
+            }
+            // 主配置缺失但有旧版 clock.json：仍然尝试恢复提醒条目
+            var legacy = new AppConfig();
+            bool migrated = MigrateLegacyClockFile(legacy);
+            if (migrated)
+            {
+                Save(legacy);
+                return Sanitize(legacy);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("读取配置失败，使用默认设置：" + ex.Message);
+        }
+        var fresh = new AppConfig();
+        try { Save(fresh); } catch { /* 无权限等极端情况不阻塞启动 */ }
+        return fresh;
+    }
+
+    /// <summary>主配置损坏时尝试从 .bak 恢复；恢复失败返回 null</summary>
+    private static AppConfig? TryLoadBackup()
+    {
+        try
+        {
+            if (!File.Exists(BackupPath)) return null;
+            var cfg = JsonMini.DeserializeConfig(File.ReadAllText(BackupPath));
+            Log("已从配置备份恢复：" + BackupPath);
+            return cfg;
+        }
+        catch (Exception ex)
+        {
+            Log("配置备份也无法解析：" + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>旧版把提醒单独写进 clock.json；这里一次性导入主配置并把旧文件改名留档</summary>
+    private static bool MigrateLegacyClockFile(AppConfig cfg)
+    {
+        try
+        {
+            if (!File.Exists(LegacyClockPath)) return false;
+            var legacy = JsonMini.DeserializeConfig(File.ReadAllText(LegacyClockPath));
+            if (legacy.ClockRules.Count > 0) cfg.ClockRules = legacy.ClockRules;
+            string archived = LegacyClockPath + ".bak";
+            if (File.Exists(archived)) File.Delete(archived);
+            File.Move(LegacyClockPath, archived);
+            Log("已将旧版 clock.json 合并进主配置并改名留档：" + archived);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log("迁移旧版 clock.json 失败：" + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>原子保存：先写 tmp，再用 File.Replace 替换，避免…</summary>
+    public static bool Save(AppConfig cfg)
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            string json = JsonMini.SerializeConfig(cfg);
+            string tmp = FilePath + ".tmp";
+            using (var writer = new StreamWriter(tmp, false, new UTF8Encoding(false)))
+            {
+                writer.Write(json);
+            }
+            if (File.Exists(FilePath))
+            {
+                try { File.Replace(tmp, FilePath, BackupPath, true); }
+                catch (IOException ex)
+                {
+                    // net48 没有 File.Move(overwrite) 重载，只能退回复制
+                    Log("File.Replace 失败，退回非原子复制：" + ex.Message);
+                    File.Copy(tmp, FilePath, true);
+                    File.Delete(tmp);
+                }
+                catch (PlatformNotSupportedException ex)
+                {
+                    Log("当前文件系统不支持 File.Replace，退回非原子复制：" + ex.Message);
+                    File.Copy(tmp, FilePath, true);
+                    File.Delete(tmp);
+                }
+            }
+            else
+            {
+                File.Move(tmp, FilePath);
+            }
+            _failureNotified = false;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (!_failureNotified)
+            {
+                _failureNotified = true;
+                try { SaveFailed?.Invoke(ex.Message); } catch { }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>日志超过 512KB 时改名留档重新开始，避免整表读写丢记录</summary>
+    private const long MaxLogBytes = 256 * 1024;
+
+    public static void Log(string message)
+    {
+        try
+        {
+            lock (_logLock)
+            {
+                Directory.CreateDirectory(Dir);
+                RotateLogIfNeeded();
+                File.AppendAllText(LogFilePath,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine);
+            }
+        }
+        catch { }
+    }
+
+    private static void RotateLogIfNeeded()
+    {
+        try
+        {
+            if (!File.Exists(LogFilePath)) return;
+            if (new FileInfo(LogFilePath).Length < MaxLogBytes) return;
+            string old = Path.Combine(Dir, "log.old.txt");
+            if (File.Exists(old)) File.Delete(old);
+            File.Move(LogFilePath, old);
+        }
+        catch { }
+    }
+
+    private static AppConfig Sanitize(AppConfig c)
+    {
+        c.FontSize = JsonMini.Clamp(c.FontSize, 12f, 288f);
+        c.OutlineWidth = JsonMini.Clamp(c.OutlineWidth, 0, 12);
+        c.Opacity = JsonMini.Clamp(c.Opacity, 10, 100);
+        c.BgAlpha = JsonMini.Clamp(c.BgAlpha, 0, 100);
+        c.WindowScalePercent = JsonMini.Clamp(c.WindowScalePercent, 50, 300);
+        c.WindowWidth = Math.Max(0, c.WindowWidth);
+        c.WindowHeight = Math.Max(0, c.WindowHeight);
+        c.ClockRules ??= new List<ClockRule>();
+        foreach (var rule in c.ClockRules)
+        {
+            rule.TimeMinutes = JsonMini.Clamp(rule.TimeMinutes, 0, 1439);
+            // 显示时长下限 1 秒：0 秒的提醒等于永不显示，旧配置一并纠正
+            rule.DisplaySeconds = JsonMini.Clamp(rule.DisplaySeconds, 1, 60);
+            if (string.IsNullOrEmpty(rule.Text)) rule.Text = "提醒";
+            if (rule.Text.Length > 30) rule.Text = rule.Text.Substring(0, 30);
+        }
+        c.MouseAvoidanceDelaySeconds = JsonMini.Clamp(c.MouseAvoidanceDelaySeconds, 3, 5);
+        c.MouseAvoidanceTileSize = JsonMini.Clamp(c.MouseAvoidanceTileSize, 28, 140);
+        if (c.MousePierce && c.MouseAvoidance)
+        {
+            // 穿透与躲避互斥：加载时纠正旧配置，并留下可见记录
+            c.MouseAvoidance = false;
+            Log("配置冲突：鼠标穿透与躲避不能同时开启，已关闭鼠标躲避");
+        }
+        if (!Enum.IsDefined(typeof(TimeCalibrationMode), c.TimeCalibration)) c.TimeCalibration = TimeCalibrationMode.System;
+        if (!Enum.IsDefined(typeof(DatePosition), c.DatePosition)) c.DatePosition = DatePosition.Right;
+        if (c.ScreenIndex < 0) c.ScreenIndex = 0;
+        if (string.IsNullOrWhiteSpace(c.FontName)) c.FontName = "Microsoft YaHei UI";
+        if (string.IsNullOrWhiteSpace(c.TimeServer)) c.TimeServer = "https://cn.bing.com";
+        return c;
+    }
+}

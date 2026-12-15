@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace Timedis;
 
-/// <summary>新增或编辑定时提醒。</summary>
+/// <summary>新增或编辑定时提醒</summary>
 internal sealed class ClockRuleForm : Form
 {
     private readonly ClockRule _rule;
@@ -29,7 +29,7 @@ internal sealed class ClockRuleForm : Form
         _rule = rule == null ? new ClockRule() : new ClockRule
         {
             DayMode = rule.DayMode, SpecificDate = rule.SpecificDate, TimeMinutes = rule.TimeMinutes,
-            Text = rule.Text, TextColorArgb = rule.TextColorArgb, DisplaySeconds = rule.DisplaySeconds,
+            Text = rule.Text, DisplaySeconds = rule.DisplaySeconds,
             RepeatMode = rule.RepeatMode, PlaySound = rule.PlaySound, LastTriggeredDate = rule.LastTriggeredDate,
         };
         Text = rule == null ? "新增时钟" : "修改时钟";
@@ -49,7 +49,7 @@ internal sealed class ClockRuleForm : Form
         int y = 16;
         AddLabel("天：", 18, y); _day.SetBounds(100, y - 3, 250, 26);
         _day.Items.AddRange(new object[] { "每天", "工作日", "具体日期" });
-        _day.SelectedIndexChanged += (s, e) => _date.Enabled = true;
+        _day.SelectedIndexChanged += (s, e) => _date.Enabled = _day.SelectedIndex == 2;
         Controls.Add(_day); y += 42;
         AddLabel("日期：", 18, y); _date.SetBounds(100, y - 3, 250, 26); _date.Format = DateTimePickerFormat.Short; Controls.Add(_date); y += 42;
         AddLabel("时间：", 18, y);
@@ -57,7 +57,7 @@ internal sealed class ClockRuleForm : Form
         AddLabel("时", 156, y);
         _minute.SetBounds(180, y - 3, 52, 26); _minute.Minimum = 0; _minute.Maximum = 59; _minute.Increment = 1; Controls.Add(_minute);
         AddLabel("分", 236, y);
-        var hint = new Label { Text = "（" + TimeHint + "，0-23 时）", AutoSize = true, ForeColor = Color.Gray, Location = new Point(262, y + 3) };
+        var hint = new Label { Text = "（0-23 时）", AutoSize = true, ForeColor = Color.Gray, Location = new Point(290, y + 3) };
         Controls.Add(hint);
         _hour.ValueChanged += (s, e) => UpdateTimePreview();
         _minute.ValueChanged += (s, e) => UpdateTimePreview();
@@ -68,7 +68,7 @@ internal sealed class ClockRuleForm : Form
         AddLabel("显示秒数：", 18, y); _seconds.SetBounds(100, y - 3, 120, 26); _seconds.DropDownStyle = ComboBoxStyle.DropDownList;
         _seconds.Items.AddRange(new object[] { "2 秒", "5 秒", "10 秒", "自定义" });
         _seconds.SelectedIndexChanged += (s, e) => _customSeconds.Enabled = _seconds.SelectedIndex == 3;
-        Controls.Add(_seconds); _customSeconds.SetBounds(235, y - 2, 70, 26); _customSeconds.Minimum = 0; _customSeconds.Maximum = 60; _customSeconds.Increment = 1; Controls.Add(_customSeconds); y += 42;
+        Controls.Add(_seconds); _customSeconds.SetBounds(235, y - 2, 70, 26); _customSeconds.Minimum = 1; _customSeconds.Maximum = 60; _customSeconds.Increment = 1; Controls.Add(_customSeconds); y += 42;
         AddLabel("启用：", 18, y); _repeat.SetBounds(100, y - 3, 150, 26); _repeat.DropDownStyle = ComboBoxStyle.DropDownList;
         _repeat.Items.AddRange(new object[] { "重复", "仅一次", "禁用" }); Controls.Add(_repeat); y += 42;
         AddLabel("声音：", 18, y); _sound.SetBounds(100, y - 3, 150, 26); _sound.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -84,7 +84,7 @@ internal sealed class ClockRuleForm : Form
     private void LoadRule()
     {
         _day.SelectedIndex = (int)_rule.DayMode;
-        _date.Enabled = true;
+        _date.Enabled = _day.SelectedIndex == 2;
         _date.Value = _rule.SpecificDate < DateTimePicker.MinimumDateTime || _rule.SpecificDate > DateTimePicker.MaximumDateTime
             ? DateTime.Today : _rule.SpecificDate;
         int total = JsonMini.Clamp(_rule.TimeMinutes, 0, 1439);
@@ -92,7 +92,8 @@ internal sealed class ClockRuleForm : Form
         _minute.Value = total % 60;
         _text.Text = _rule.Text;
         _seconds.SelectedIndex = _rule.DisplaySeconds == 2 ? 0 : _rule.DisplaySeconds == 5 ? 1 : _rule.DisplaySeconds == 10 ? 2 : 3;
-        _customSeconds.Value = JsonMini.Clamp(_rule.DisplaySeconds, 0, 60);
+        _customSeconds.Value = JsonMini.Clamp(_rule.DisplaySeconds, 1, 60);
+        _customSeconds.Enabled = _seconds.SelectedIndex == 3;
         _repeat.SelectedIndex = (int)_rule.RepeatMode;
         _sound.SelectedIndex = _rule.PlaySound ? 0 : 1;
         UpdateCount();
@@ -127,7 +128,7 @@ internal sealed class ClockRuleForm : Form
         _rule.SpecificDate = _date.Value.Date;
         _rule.TimeMinutes = (int)_hour.Value * 60 + (int)_minute.Value;
         _rule.Text = _text.Text.Trim();
-        _rule.DisplaySeconds = _seconds.SelectedIndex switch { 0 => 2, 1 => 5, 2 => 10, _ => (int)_customSeconds.Value };
+        _rule.DisplaySeconds = _seconds.SelectedIndex switch { 0 => 2, 1 => 5, 2 => 10, _ => Math.Max(1, (int)_customSeconds.Value) };
         _rule.RepeatMode = (ClockRepeatMode)_repeat.SelectedIndex;
         _rule.PlaySound = _sound.SelectedIndex == 0;
         return true;

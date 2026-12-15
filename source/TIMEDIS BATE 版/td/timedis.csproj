@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFrameworks>net40;net45;net46;net47;net48</TargetFrameworks>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>10.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>timedis_beta</AssemblyName>
+    <RootNamespace>Timedis</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 有图标就打包进 exe：把 ico 放到 td\assets\app.ico 即可，仓库外不引用任何本地路径 -->
+    <ApplicationIcon Condition="Exists('$(MSBuildProjectDirectory)\assets\app.ico')">$(MSBuildProjectDirectory)\assets\app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <Version>1.1.0</Version>
+    <FileVersion>1.1.0.0</FileVersion>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <Product>Timedis BATE 版</Product>
+    <Company>Timedis</Company>
+    <Description>教学场景轻量级桌面时钟（BATE 试验版：层级/动效/命令扩展，防误关、命令行控制）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+  </ItemGroup>
+
+</Project>
