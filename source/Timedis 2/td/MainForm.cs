@@ -2102,11 +2102,11 @@ public class MainForm : Form
             if (_pauseHidden && _cfg.TemporaryDisabledUntil > DateTime.Now)
             {
                 int mins = Math.Max(1, (int)Math.Ceiling((_cfg.TemporaryDisabledUntil - DateTime.Now).TotalMinutes));
-                _tray.Text = "Timedis BATE（临时关闭，剩余 " + mins + " 分钟）";
+                _tray.Text = "Timedis 2（临时关闭，剩余 " + mins + " 分钟）";
             }
             else
             {
-                _tray.Text = "Timedis BATE";
+                _tray.Text = "Timedis 2";
             }
         }
         catch { }
@@ -2176,7 +2176,7 @@ public class MainForm : Form
                     _tray = new NotifyIcon
                     {
                         Icon = BuildTrayIcon(),
-                        Text = "Timedis BATE",
+                        Text = "Timedis 2",
                         Visible = true,
                         ContextMenuStrip = _menu,
                     };

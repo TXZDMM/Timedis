@@ -392,7 +392,7 @@ internal static class Program
     {
         string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0.0";
         string help =
-            "Timedis 课堂时钟 - 命令行控制  (v" + version + ")\n" +
+            "Timedis 2 课堂时钟 - 命令行控制  (v" + version + ")\n" +
             "================================\n\n" +
             "  timedis                  启动时钟（无参数，等同双击）\n" +
             "  timedis shell            在当前命令行打开交互终端\n" +

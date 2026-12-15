@@ -1,4 +1,4 @@
-# Timedis BATE 版构建：一次产出 net40 / net45 / net46 / net47 / net48 五个目标框架
+# Timedis 2 构建：一次产出 net40 / net45 / net46 / net47 / net48 五个目标框架
 # 用法： powershell -ExecutionPolicy Bypass -File .\build.ps1 [-OutDir <目录>]
 # 产物默认落在本目录 dist\ 下，文件名与 release\ 的发行命名一致，便于逐字节比对。
 param(
@@ -11,7 +11,7 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $root "dist" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $version = "1.1.0"
-$product = "Timedis BATE"
+$product = "Timedis 2"
 $targets = [ordered]@{
     "net40" = ".NET4.0"
     "net45" = ".NET4.5"
@@ -31,7 +31,7 @@ foreach ($tf in $targets.Keys) {
     Get-ChildItem $stage -Filter *.pdb -ErrorAction SilentlyContinue | Remove-Item -Force
 
     $name = "$product $version_" + $targets[$tf] + "_Win7+_AnyCPU"
-    Copy-Item (Join-Path $stage "timedis_beta.exe") (Join-Path $OutDir ($name + ".exe")) -Force
+    Copy-Item (Join-Path $stage "timedis2.exe") (Join-Path $OutDir ($name + ".exe")) -Force
     $cfg = @"
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>

@@ -1,6 +1,6 @@
-# Timedis 正式版
+# Timedis
 
-Timedis 课堂时钟正式版，当前版本 **1.0.4**。完整功能说明、命令行参数与配置项见 `td/README.md`。
+Timedis 课堂时钟，当前版本 **1.0.4**。完整功能说明、命令行参数与配置项见 `td/README.md`。
 
 ## 目录
 

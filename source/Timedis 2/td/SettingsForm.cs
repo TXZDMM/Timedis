@@ -354,7 +354,7 @@ public class SettingsForm : Form
     {
         var title = new Label
         {
-            Text = "Timedis 课堂时钟\n\n面向教学和课堂投影场景的轻量桌面时钟。\n版本 " + AppVersionText(),
+            Text = "Timedis 2 课堂时钟\n\n面向教学和课堂投影场景的轻量桌面时钟。\n版本 " + AppVersionText(),
             AutoSize = true, Location = new Point(24, 20), Font = new Font(Font, FontStyle.Regular),
         };
         page.Controls.Add(title);

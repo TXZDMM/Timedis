@@ -86,7 +86,7 @@ public static class CommandClient
         try
         {
             using var p = Process.GetProcessById((int)pid);
-            // 只比完整 exe 路径：不依赖进程名，改名（含 BATE 的…
+            // 只比完整 exe 路径：不依赖进程名，改名（含 Timedis 2 的…
             string? target = p.MainModule?.FileName;
             string? self = Process.GetCurrentProcess().MainModule?.FileName;
             if (target == null || self == null) return false;

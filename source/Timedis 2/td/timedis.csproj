@@ -7,7 +7,7 @@
     <LangVersion>10.0</LangVersion>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AssemblyName>timedis_beta</AssemblyName>
+    <AssemblyName>timedis2</AssemblyName>
     <RootNamespace>Timedis</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- 有图标就打包进 exe：把 ico 放到 td\assets\app.ico 即可，仓库外不引用任何本地路径 -->
@@ -16,9 +16,9 @@
     <Version>1.1.0</Version>
     <FileVersion>1.1.0.0</FileVersion>
     <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <Product>Timedis BATE 版</Product>
+    <Product>Timedis 2</Product>
     <Company>Timedis</Company>
-    <Description>教学场景轻量级桌面时钟（BATE 试验版：层级/动效/命令扩展，防误关、命令行控制）</Description>
+    <Description>教学场景轻量级桌面时钟（Timedis 2：层级/动效/命令扩展，防误关、命令行控制）</Description>
   </PropertyGroup>
 
   <ItemGroup>

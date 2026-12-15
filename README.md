@@ -4,17 +4,17 @@
 
 本仓库包含两个版本：
 
-| 版本 | 目录 | 当前版本 | 说明 |
+| 名称 | 目录 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| 正式版 | `source/Timedis/` | 1.0.4 | 稳定版，日常使用选这个 |
-| 试验版（BATE） | `source/TIMEDIS BATE 版/` | 1.1.0 | 多一组还在打磨的功能（置顶提升、横幅滚动、逐字拉出、提醒后执行命令等），可同机共存 |
+| Timedis | `source/Timedis/` | 1.0.4 | 基础版，日常使用选这个 |
+| Timedis 2 | `source/Timedis 2/` | 1.1.0 | 多一组扩展功能（置顶提升、横幅滚动、逐字拉出、提醒后执行命令等），可同机共存 |
 
 ## 目录
 
 ```
-source/Timedis/          正式版源码（build.ps1、README.md、td/）
-source/TIMEDIS BATE 版/   试验版源码（build.ps1、README.md、td/）
-release/                 已编译成品，两个版本各 5 个框架
+source/Timedis/      Timedis 1.0.4 源码（build.ps1、README.md、td/）
+source/Timedis 2/    Timedis 2 1.1.0 源码（build.ps1、README.md、td/）
+release/             已编译成品，两个版本各 5 个框架
 ```
 
 ## 成品
@@ -39,7 +39,7 @@ release/                 已编译成品，两个版本各 5 个框架
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\source\Timedis\build.ps1
-powershell -ExecutionPolicy Bypass -File ".\source\TIMEDIS BATE 版\build.ps1"
+powershell -ExecutionPolicy Bypass -File ".\source\Timedis 2\build.ps1"
 ```
 
 每个脚本一次编译 net40 / net45 / net46 / net47 / net48 五个目标，产物按 `release\` 的命名规则落在各自 `dist\` 下。Linux 上也能交叉编译，但没有验证过运行。
@@ -47,6 +47,7 @@ powershell -ExecutionPolicy Bypass -File ".\source\TIMEDIS BATE 版\build.ps1"
 ## 说明
 
 - 仓库只提交源码、文档与已编译成品，不含任何运行时的配置、日志或个人数据。
-- 完整功能说明、命令行参数、配置项见 `source/Timedis/td/README.md`；试验版差异见 `source/TIMEDIS BATE 版/README.md`。
-- 正式版与试验版使用不同的程序名（`timedis.exe` / `timedis_beta.exe`）与互斥区，可装在同一台机器上。
+- 完整功能说明、命令行参数、配置项见 `source/Timedis/td/README.md`；Timedis 2 的差异见 `source/Timedis 2/README.md`。
+- 两个版本使用不同的程序名（`timedis.exe` / `timedis2.exe`）与互斥区，可装在同一台机器上。
+- `release/Timedis 1.0.4/` 的 exe 为 Windows 上编译并人工验证过的产物，未改动；`release/Timedis 2 1.1.0/` 的 exe 是为配合改名（产品名与托盘文字由 Timedis BATE 改为 Timedis 2）用 .NET SDK 交叉编译重新生成的，已核对元数据，尚未在 Windows 真机复测。
 - 两版暂未附带许可证文件（LICENSE）。

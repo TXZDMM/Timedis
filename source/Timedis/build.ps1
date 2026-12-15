@@ -1,4 +1,4 @@
-# Timedis 正式版构建：一次产出 net40 / net45 / net46 / net47 / net48 五个目标框架
+# Timedis 构建：一次产出 net40 / net45 / net46 / net47 / net48 五个目标框架
 # 用法： powershell -ExecutionPolicy Bypass -File .\build.ps1 [-OutDir <目录>]
 # 产物默认落在本目录 dist\ 下，文件名与 release\ 的发行命名一致，便于逐字节比对。
 param(
