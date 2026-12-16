@@ -15,6 +15,8 @@ internal static class Native
 
     // 消息
     public const int WM_CLOSE = 0x0010;
+    public const int WM_QUERYENDSESSION = 0x0011;
+    public const int WM_ENDSESSION = 0x0016;
     public const int WM_SYSCOMMAND = 0x0112;
     public const int WM_DISPLAYCHANGE = 0x007E;
     public const int WM_WINDOWPOSCHANGING = 0x0046;

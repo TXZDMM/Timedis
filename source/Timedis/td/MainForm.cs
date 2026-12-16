@@ -121,7 +121,7 @@ public class MainForm : Form
             {
                 _forceRedraw = true;
                 UpdateTickInterval();
-                ConfigStore.Log("时钟心跳断档 " + (int)(now - prev).TotalSeconds + " 秒，已强制刷新");
+                ConfigStore.Log("刷新延迟 " + (int)(now - prev).TotalSeconds + " 秒，已重新刷新");
             }
             CheckClockRules(); RenderFrame(); EnsureTopmost(); AlignTickToBoundary();
         };
@@ -222,10 +222,13 @@ public class MainForm : Form
         }
     }
 
+    private bool _sessionEnding;
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // 防误关：只有 CleanExit() 置位 _exiting 后才允许真正关闭
-        if (!_exiting && e.CloseReason != CloseReason.WindowsShutDown
+        // 防误关：只有主动退出或系统关机/注销时才允许真正关闭
+        if (!_exiting && !_sessionEnding
+                      && e.CloseReason != CloseReason.WindowsShutDown
                       && e.CloseReason != CloseReason.ApplicationExitCall)
         {
             e.Cancel = true;
@@ -315,6 +318,7 @@ public class MainForm : Form
         try { _motionTimer.Stop(); } catch { }
         try { _calibrationTimer.Stop(); } catch { }
         try { _pixelShiftTimer.Stop(); } catch { }
+        try { AutoStart.CleanupStaleEntries(); } catch { }
         try { ConfigStore.Save(_cfg); } catch { }
         try { _settingsForm?.Close(); } catch { }
         Application.Exit();
@@ -332,9 +336,20 @@ public class MainForm : Form
 
         switch (m.Msg)
         {
+            case Native.WM_QUERYENDSESSION:
+                // 系统准备关机或注销：放行，不能挡住关机
+                _sessionEnding = true;
+                try { ConfigStore.Save(_cfg); } catch { }
+                m.Result = (IntPtr)1;
+                return;
+
+            case Native.WM_ENDSESSION:
+                if (m.WParam != IntPtr.Zero) { _sessionEnding = true; _exiting = true; }
+                break;
+
             case Native.WM_CLOSE:
-                // 拦截：任务栏右键关闭 / SendMessage(WM_CLOSE) 等
-                if (!_exiting) return;
+                // 拦截：任务栏右键关闭 / SendMessage(WM_CLOSE) 等；关机或注销时放行
+                if (!_exiting && !_sessionEnding) return;
                 break;
 
             case Native.WM_SYSCOMMAND:
@@ -494,7 +509,7 @@ public class MainForm : Form
                     ConfigStore.Log("时间校准成功：" + usedServer + "，偏差 " + offset.TotalMilliseconds.ToString("0") + "ms");
                     if (_cfg.TimeCalibration == TimeCalibrationMode.DefaultServer && Math.Abs(offset.TotalSeconds) > 1.0 && !_calibrationMismatchLogged)
                     {
-                        ConfigStore.Log("系统时间与校准时间相差超过 1 秒，显示按校准时间");
+                        ConfigStore.Log("本机时间与网络时间相差超过 1 秒，已按网络时间显示");
                         _calibrationMismatchLogged = true;
                     }
                 }
@@ -861,7 +876,7 @@ public class MainForm : Form
             if ((DateTime.Now - _lastRenderErrorAt).TotalSeconds > 30)
             {
                 _lastRenderErrorAt = DateTime.Now;
-                ConfigStore.Log("绘制异常（已自动重试）：" + ex.Message);
+                ConfigStore.Log("绘制失败，已重试：" + ex.Message);
             }
         }
     }
@@ -1150,7 +1165,7 @@ public class MainForm : Form
         if (IsTopmost()) return;
         Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
             Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
-        ConfigStore.Log("置顶样式丢失，已自动恢复");
+        ConfigStore.Log("窗口失去置顶，已重新置顶");
     }
 
     /// <summary>通过 UpdateLayeredWindow 推送预乘 alpha…</summary>
@@ -1860,7 +1875,7 @@ public class MainForm : Form
             if (_cfg.AutoStart && !enabled)
             {
                 AutoStart.SetEnabled(true);
-                if (!AutoStart.IsEnabled()) ConfigStore.Log("开机自启写入后校验未通过（可能被组策略拦截）");
+                if (!AutoStart.IsEnabled()) ConfigStore.Log("开机自启没有设置成功，可能被系统策略禁止");
             }
             else if (!_cfg.AutoStart && enabled) AutoStart.SetEnabled(false);
         }

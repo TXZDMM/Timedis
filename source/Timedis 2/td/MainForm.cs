@@ -152,7 +152,7 @@ public class MainForm : Form
             {
                 _forceRedraw = true;
                 UpdateTickInterval();
-                ConfigStore.Log("时钟心跳断档 " + (int)(now - prev).TotalSeconds + " 秒，已强制刷新");
+                ConfigStore.Log("刷新延迟 " + (int)(now - prev).TotalSeconds + " 秒，已重新刷新");
             }
             CheckClockRules(); CheckRepeatNotice(); RenderFrame(); EnsureTopmost(); AlignTickToBoundary();
         };
@@ -268,15 +268,20 @@ public class MainForm : Form
         }
     }
 
+    private bool _sessionEnding;
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // 防误关/防误杀：只有 CleanExit() 置位 _exiting 后才允许真正关闭
-        if (!_exiting)
+        // 防误关：只有主动退出或系统关机/注销时才允许真正关闭
+        if (!_exiting && !_sessionEnding
+                      && e.CloseReason != CloseReason.WindowsShutDown
+                      && e.CloseReason != CloseReason.ApplicationExitCall)
         {
             e.Cancel = true;
-            ConfigStore.Log("已拦截外部关闭请求：" + e.CloseReason);
+            ConfigStore.Log("已取消关闭窗口：" + e.CloseReason);
             return;
         }
+        _exiting = true;
         base.OnFormClosing(e);
     }
 
@@ -359,7 +364,7 @@ public class MainForm : Form
         {
             _layerHidden = true;
             Hide();
-            ConfigStore.Log("全屏应用遮挡且层级无法提升（多为独占全屏），已临时隐藏时钟");
+            ConfigStore.Log("全屏窗口遮挡，已暂时隐藏时钟");
         }
     }
 
@@ -405,7 +410,7 @@ public class MainForm : Form
                 if (fg == IntPtr.Zero || fg == Handle || !Beta.IsFullscreen(fg, out _))
                 {
                     if (_layerFullscreenActive) EndFullscreenSession();
-                    else { _layerHidden = false; Show(); ConfigStore.Log("看门狗：前台已非全屏，恢复时钟显示"); }
+                    else { _layerHidden = false; Show(); ConfigStore.Log("全屏窗口已关闭，恢复显示时钟"); }
                 }
                 return;
             }
@@ -424,7 +429,7 @@ public class MainForm : Form
         if (!Native.IsTopmost(Handle))
         {
             RaiseTopmost();
-            ConfigStore.Log("置顶样式丢失，已自动恢复");
+            ConfigStore.Log("窗口失去置顶，已重新置顶");
             return;
         }
 
@@ -446,7 +451,7 @@ public class MainForm : Form
         if ((DateTime.UtcNow - _lastTopmostRaiseAt).TotalMilliseconds < 1000) return;
         _lastTopmostRaiseAt = DateTime.UtcNow;
         RaiseTopmost();
-        ConfigStore.Log("置顶被其他顶层窗口抢占，已重新抬升");
+        ConfigStore.Log("其他窗口挡住了时钟，已重新置顶");
     }
 
     private void RaiseTopmost()
@@ -478,7 +483,7 @@ public class MainForm : Form
             Bounds = new Rectangle(new Point(x, y), Size);
             _baseLocation = new Point(x, y);
             _layerAvoided = true;
-            ConfigStore.Log("全屏遮挡：时钟已迁到另一台显示器");
+            ConfigStore.Log("全屏窗口遮挡，已移到另一台显示器");
             _forceRedraw = true;
             RenderFrame();
             return true;
@@ -517,7 +522,7 @@ public class MainForm : Form
         {
             _layerHidden = false;
             Show();
-            ConfigStore.Log("全屏应用已退出，时钟恢复显示");
+            ConfigStore.Log("全屏窗口已关闭，恢复显示时钟");
         }
         RestoreLayerState();
     }
@@ -640,6 +645,7 @@ public class MainForm : Form
         try { _calibrationTimer.Stop(); } catch { }
         try { _pixelShiftTimer.Stop(); } catch { }
         try { _reassertTimer.Stop(); } catch { }
+        try { AutoStart.CleanupStaleEntries(); } catch { }
         try { ConfigStore.Save(_cfg); } catch { }
         try { _settingsForm?.Close(); } catch { }
         Application.Exit();
@@ -657,9 +663,20 @@ public class MainForm : Form
 
         switch (m.Msg)
         {
+            case Native.WM_QUERYENDSESSION:
+                // 系统准备关机或注销：放行，不能挡住关机
+                _sessionEnding = true;
+                try { ConfigStore.Save(_cfg); } catch { }
+                m.Result = (IntPtr)1;
+                return;
+
+            case Native.WM_ENDSESSION:
+                if (m.WParam != IntPtr.Zero) { _sessionEnding = true; _exiting = true; }
+                break;
+
             case Native.WM_CLOSE:
-                // 拦截：任务栏右键关闭 / SendMessage(WM_CLOSE) 等
-                if (!_exiting) return;
+                // 拦截：任务栏右键关闭 / SendMessage(WM_CLOSE) 等；关机或注销时放行
+                if (!_exiting && !_sessionEnding) return;
                 break;
 
             case Native.WM_SYSCOMMAND:
@@ -817,7 +834,7 @@ public class MainForm : Form
                     ConfigStore.Log("时间校准成功：" + usedServer + "，偏差 " + offset.TotalMilliseconds.ToString("0") + "ms");
                     if (_cfg.TimeCalibration == TimeCalibrationMode.DefaultServer && Math.Abs(offset.TotalSeconds) > 1.0 && !_calibrationMismatchLogged)
                     {
-                        ConfigStore.Log("系统时间与校准时间相差超过 1 秒，显示按校准时间");
+                        ConfigStore.Log("本机时间与网络时间相差超过 1 秒，已按网络时间显示");
                         _calibrationMismatchLogged = true;
                     }
                 }
@@ -849,7 +866,7 @@ public class MainForm : Form
         FinishNoticeImmediately();
         _pendingRules.Clear();
         _testRepeatLeft = 3;
-        ConfigStore.Log("提醒测试开始（完整链路）：" + rule.Text);
+        ConfigStore.Log("测试提醒：" + rule.Text);
         StartClockRule(rule, isTest: true);
     }
 
@@ -861,7 +878,7 @@ public class MainForm : Form
             _layerHidden = false;
             _hiddenForNotice = true;
             Show();
-            ConfigStore.Log("全屏遮挡期间到点提醒：临时显示时钟");
+            ConfigStore.Log("全屏遮挡时到点，临时显示时钟");
         }
         RestoreFromAvoidance();
         _noticeBaseWidth = Width;
@@ -1015,13 +1032,13 @@ public class MainForm : Form
                 else
                 {
                     _repeatNoticeAt = DateTime.MinValue;
-                    ConfigStore.Log("测试循环已满 3 次，停止重播");
+                    ConfigStore.Log("已重复播放 3 次，停止");
                 }
             }
         }
         else if (isTest)
         {
-            ConfigStore.Log("提醒测试结束：该规则未配置「提醒后执行命令」与「循环拉出」");
+            ConfigStore.Log("测试结束：未设置「提醒后执行命令」和「循环拉出」");
         }
     }
 
@@ -1228,7 +1245,7 @@ public class MainForm : Form
         if (!_cfg.ClockRules.Contains(_lastRule))
         {
             _repeatNoticeAt = DateTime.MinValue;
-            ConfigStore.Log("循环拉出：规则已不在列表中，停止重播");
+            ConfigStore.Log("提醒已删除，停止重复播放");
             return;
         }
         _repeatNoticeAt = DateTime.MinValue;
@@ -1342,7 +1359,7 @@ public class MainForm : Form
             if ((DateTime.Now - _lastRenderErrorAt).TotalSeconds > 30)
             {
                 _lastRenderErrorAt = DateTime.Now;
-                ConfigStore.Log("绘制异常（已自动重试）：" + ex.Message);
+                ConfigStore.Log("绘制失败，已重试：" + ex.Message);
             }
         }
     }
@@ -2439,7 +2456,7 @@ public class MainForm : Form
             if (_cfg.AutoStart && !enabled)
             {
                 AutoStart.SetEnabled(true);
-                if (!AutoStart.IsEnabled()) ConfigStore.Log("开机自启写入后校验未通过（可能被组策略拦截）");
+                if (!AutoStart.IsEnabled()) ConfigStore.Log("开机自启没有设置成功，可能被系统策略禁止");
             }
             else if (!_cfg.AutoStart && enabled) AutoStart.SetEnabled(false);
         }

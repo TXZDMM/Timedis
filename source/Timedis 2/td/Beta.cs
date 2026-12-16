@@ -28,7 +28,7 @@ internal static class Beta
         string path = Path.Combine(AppConfig.UserDataDir, name);
         if (!File.Exists(path))
         {
-            ConfigStore.Log("自定义提示音不存在，回退内置音：" + path);
+            ConfigStore.Log("找不到自定义提示音，改用系统提示音：" + path);
             SystemSounds.Exclamation.Play();
             return;
         }
@@ -54,7 +54,7 @@ internal static class Beta
         string cmd = (cmdText ?? "").Trim();
         if (cmd.Length == 0)
         {
-            if (isTest) ConfigStore.Log("提醒后命令为空，测试跳过");
+            if (isTest) ConfigStore.Log("未设置提醒后命令，已跳过");
             return;
         }
         try
@@ -70,7 +70,7 @@ internal static class Beta
             };
             if (asAdmin) psi.Verb = "runas";
             Process.Start(psi);
-            ConfigStore.Log((isTest ? "测试已执行提醒后命令：" : "已执行提醒后命令：") + cmd + (asAdmin ? "（管理员）" : ""));
+            ConfigStore.Log("已执行提醒后命令：" + cmd + (asAdmin ? "（管理员）" : ""));
         }
         catch (Exception ex)
         {

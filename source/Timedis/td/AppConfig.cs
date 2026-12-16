@@ -157,11 +157,11 @@ public static class ConfigStore
                     try
                     {
                         File.Move(FilePath, FilePath + ".corrupt-" + stamp);
-                        Log("配置文件损坏，已隔离为 " + FilePath + ".corrupt-" + stamp + "：" + ex.Message);
+                        Log("配置文件损坏，已备份为 " + FilePath + ".corrupt-" + stamp + "：" + ex.Message);
                     }
                     catch (Exception moveEx)
                     {
-                        Log("配置文件损坏且无法隔离（" + moveEx.Message + "）：" + ex.Message);
+                        Log("配置文件损坏，且无法备份（" + moveEx.Message + "）：" + ex.Message);
                     }
                     var recovered = TryLoadBackup();
                     if (recovered != null)
@@ -221,7 +221,7 @@ public static class ConfigStore
             string archived = LegacyClockPath + ".bak";
             if (File.Exists(archived)) File.Delete(archived);
             File.Move(LegacyClockPath, archived);
-            Log("已将旧版 clock.json 合并进主配置并改名留档：" + archived);
+            Log("已把旧版 clock.json 合并到配置，原文件改名备份为：" + archived);
             return true;
         }
         catch (Exception ex)
@@ -249,13 +249,13 @@ public static class ConfigStore
                 catch (IOException ex)
                 {
                     // net48 没有 File.Move(overwrite) 重载，只能退回复制
-                    Log("File.Replace 失败，退回非原子复制：" + ex.Message);
+                    Log("保存配置失败，已改为直接写入：" + ex.Message);
                     File.Copy(tmp, FilePath, true);
                     File.Delete(tmp);
                 }
                 catch (PlatformNotSupportedException ex)
                 {
-                    Log("当前文件系统不支持 File.Replace，退回非原子复制：" + ex.Message);
+                    Log("当前磁盘不支持安全替换，已改为直接写入：" + ex.Message);
                     File.Copy(tmp, FilePath, true);
                     File.Delete(tmp);
                 }

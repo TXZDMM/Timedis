@@ -6,28 +6,28 @@
 
 | 名称 | 目录 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| Timedis | `source/Timedis/` | 1.0.4 | 基础版，日常使用选这个 |
-| Timedis 2 | `source/Timedis 2/` | 1.1.0 | 多一组扩展功能（置顶提升、横幅滚动、逐字拉出、提醒后执行命令等），可同机共存 |
+| timedis | `source/Timedis/` | V1.0.4 | 标准版，日常使用选这个 |
+| timedis-bate | `source/Timedis 2/` | V1.1.0 | 多一组扩展功能（置顶提升、横幅滚动、逐字拉出、提醒后执行命令等），可同机共存 |
 
 ## 目录
 
 ```
-source/Timedis/      Timedis 1.0.4 源码（build.ps1、README.md、td/）
-source/Timedis 2/    Timedis 2 1.1.0 源码（build.ps1、README.md、td/）
+source/Timedis/      timedis V1.0.4 源码（build.ps1、README.md、td/）
+source/Timedis 2/    timedis-bate V1.1.0 源码（build.ps1、README.md、td/）
 release/             已编译成品，两个版本各 5 个框架
 ```
 
 ## 成品
 
-`release/` 下按 `产品名 版本号_.NET最低要求_最低系统_架构.exe` 命名：
+`release/` 下按 `timedis V版本号_net最低要求.exe` 命名（贝塔版在 timedis 后加 `-bate`），例如 `timedis V1.0.4_net4.0.exe`、`timedis-bate V1.1.0_net4.0.exe`：
 
 | 文件 | 适用系统 |
 | --- | --- |
-| `*_.NET4.0_*.exe` | 装了 .NET Framework 4.0 及以上的电脑（兼容面最广，Win7 老机器优先选这个） |
-| `*_.NET4.5_*.exe` | 装了 4.5 / 4.5.1 / 4.5.2 及以上 |
-| `*_.NET4.6_*.exe` | 装了 4.6 / 4.6.1 / 4.6.2 及以上 |
-| `*_.NET4.7_*.exe` | 装了 4.7 / 4.7.1 / 4.7.2 及以上 |
-| `*_.NET4.8_*.exe` | 装了 4.8（Win10 1809 以后与 Win11 默认自带） |
+| `*_net4.0.exe` | 装了 .NET Framework 4.0 及以上的电脑（兼容面最广，Win7 老机器优先选这个） |
+| `*_net4.5.exe` | 装了 4.5 / 4.5.1 / 4.5.2 及以上 |
+| `*_net4.6.exe` | 装了 4.6 / 4.6.1 / 4.6.2 及以上 |
+| `*_net4.7.exe` | 装了 4.7 / 4.7.1 / 4.7.2 及以上 |
+| `*_net4.8.exe` | 装了 4.8（Win10 1809 以后与 Win11 默认自带） |
 
 同一个版本号下这五个 exe 功能完全一致，只是编译时引用的框架不同：低版本可以在高版本框架上运行，反之不行。不确定装了什么框架时，直接选数字最小的那个；双击提示缺少 .NET Framework 就换数字更大的再试。
 
@@ -48,6 +48,6 @@ powershell -ExecutionPolicy Bypass -File ".\source\Timedis 2\build.ps1"
 
 - 仓库只提交源码、文档与已编译成品，不含任何运行时的配置、日志或个人数据。
 - 完整功能说明、命令行参数、配置项见 `source/Timedis/td/README.md`；Timedis 2 的差异见 `source/Timedis 2/README.md`。
-- 两个版本使用不同的程序名（`timedis.exe` / `timedis2.exe`）与互斥区，可装在同一台机器上。
-- `release/Timedis 1.0.4/` 的 exe 为 Windows 上编译并人工验证过的产物，未改动；`release/Timedis 2 1.1.0/` 的 exe 是为配合改名（产品名与托盘文字由 Timedis BATE 改为 Timedis 2）用 .NET SDK 交叉编译重新生成的，已核对元数据，尚未在 Windows 真机复测。
+- 两个版本配置独立，可装在同一台机器上。
+- `release/timedis V1.0.4/` 与 `release/timedis-bate V1.1.0/` 下的 exe 均由本仓库最新源码用 .NET SDK 编译生成，已核对元数据，并在 WinZero 模拟器中跑过主时钟窗口（8 秒无异常、画面正常）；未在 Windows 真机复测。
 - 两版暂未附带许可证文件（LICENSE）。

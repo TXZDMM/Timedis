@@ -247,7 +247,7 @@ internal sealed class ClockRuleForm : Form
         _soundFile.SetBounds(0, 0, 240, 26);
         eRow5.Controls.Add(_soundFile);
         var soundHintRow = NewRow(effectTable, 22);
-        var soundHint = new Label { Text = "（userdata 下文件名，如 bell.wav）", AutoSize = true, ForeColor = Color.Gray, Margin = new Padding(128, 0, 0, 0) };
+        var soundHint = new Label { Text = "（放在 userdata 文件夹里，例如 bell.wav）", AutoSize = true, ForeColor = Color.Gray, Margin = new Padding(128, 0, 0, 0) };
         soundHintRow.Controls.Add(soundHint);
 
         // 提醒后执行命令

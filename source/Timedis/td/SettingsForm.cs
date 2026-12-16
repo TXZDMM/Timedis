@@ -164,10 +164,10 @@ public class SettingsForm : Form
         _logText = new TextBox
         {
             Multiline = true, ReadOnly = true, WordWrap = false, ScrollBars = ScrollBars.Both,
-            Dock = DockStyle.Fill, Font = new Font("Consolas", 9f), BackColor = Color.White,
+            Dock = DockStyle.Fill, Font = new Font("Microsoft YaHei UI", 9.5f), BackColor = Color.White,
         };
         var refresh = new Button { Text = "刷新", Dock = DockStyle.Bottom, Height = 32 };
-        refresh.Click += (s, e) => RefreshLog();
+        refresh.Click += (s, e) => { _logLength = -1; RefreshLog(); };
         page.Controls.Add(_logText);
         page.Controls.Add(refresh);
         RefreshLog();
@@ -186,8 +186,12 @@ public class SettingsForm : Form
             long length = new System.IO.FileInfo(ConfigStore.LogPath).Length;
             if (length == _logLength) return;
             _logLength = length;
-            _logText.Text = System.IO.File.ReadAllText(ConfigStore.LogPath);
-            _logText.SelectionStart = _logText.TextLength;
+            string[] lines = System.IO.File.ReadAllLines(ConfigStore.LogPath);
+            Array.Reverse(lines);
+            _logText.Text = lines.Length == 0 ? "暂无日志。" : string.Join(Environment.NewLine, lines);
+            // 最新的在最上面：每次刷新后回到顶部，不用再往下滑
+            _logText.SelectionStart = 0;
+            _logText.SelectionLength = 0;
             _logText.ScrollToCaret();
         }
         catch (Exception ex) { _logText.Text = "读取日志失败：" + ex.Message; }
@@ -336,7 +340,7 @@ public class SettingsForm : Form
     {
         var title = new Label
         {
-            Text = "Timedis 课堂时钟\n\n面向教学和课堂投影场景的轻量桌面时钟。\n版本 " + AppVersionText(),
+            Text = "Timedis 课堂时钟\n\n版本 " + AppVersionText(),
             AutoSize = true, Location = new Point(24, 16), Font = new Font(Font, FontStyle.Regular),
         };
         page.Controls.Add(title);
@@ -356,6 +360,26 @@ public class SettingsForm : Form
             Text = "支持的 CMD 命令：\n  timedis setting\n  timedis testclock\n  timedis -pierce [on|off]\n  timedis avoid [on|off]\n  timedis pause10 / pause120 / pauseday\n  timedis exit",
             AutoSize = true, Location = new Point(24, 128), Font = new Font("Consolas", 10f),
         });
+        var uninstall = new Button { Text = "卸载程序", Location = new Point(24, 256), Size = new Size(110, 30) };
+        uninstall.Click += (s, e) => ConfirmUninstall();
+        page.Controls.Add(uninstall);
+    }
+
+    private void ConfirmUninstall()
+    {
+        var result = MessageBox.Show(this,
+            "卸载会删除程序本身、设置和开机自启项，确定继续吗？",
+            "卸载", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (result != DialogResult.Yes) return;
+        try
+        {
+            Uninstaller.Start();
+            _main.CleanExit();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "卸载失败：" + ex.Message, "卸载", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void EditClockRule(int index)

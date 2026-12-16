@@ -130,7 +130,3 @@ powershell -ExecutionPolicy Bypass -File ..\build.ps1
 ```
 
 `build.ps1` 依次编译 net40/45/46/47/48，每个框架输出 `timedis.exe` 与配套 `.exe.config`。运行时配置在 exe 同级 `data time\`，不进仓库。
-
-## 十二、AI 使用报告
-
-本程序源码由作者编写，代码完成后使用 AI 进行整理；README 等其余文档由 AI 编写。

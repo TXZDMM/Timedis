@@ -56,6 +56,7 @@ public static class AutoStart
     public static void SetEnabled(bool enable)
     {
         string exe = CurrentExePath;
+        CleanupStaleEntries();
         if (enable)
         {
             try
@@ -85,7 +86,85 @@ public static class AutoStart
             DeleteRunValueIfSelf(LegacyValueName);
             DeleteStartupShortcutIfSelf(ShortcutName);
             DeleteStartupShortcutIfSelf(LegacyShortcutName);
+            CleanupStaleEntries();
         }
+    }
+
+    /// <summary>清理已经指向不存在程序的开机启动项和启动文件夹快捷方式</summary>
+    public static void CleanupStaleEntries()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
+            if (key != null)
+            {
+                foreach (string name in key.GetValueNames())
+                {
+                    if (!IsOurRunName(name)) continue;
+                    string? target = ReadRunValue(name);
+                    if (string.IsNullOrEmpty(target)) continue;
+                    if (File.Exists(target)) continue;
+                    try
+                    {
+                        key.DeleteValue(name, false);
+                        ConfigStore.Log("已清理失效的开机启动项：" + name);
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+        try
+        {
+            string dir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            if (!Directory.Exists(dir)) return;
+            foreach (string path in Directory.GetFiles(dir, "*.lnk"))
+            {
+                string fileName = Path.GetFileName(path);
+                if (!IsOurShortcutName(fileName)) continue;
+                string target = ReadShortcutTarget(path);
+                if (target.Length == 0 || File.Exists(target)) continue;
+                try
+                {
+                    File.Delete(path);
+                    ConfigStore.Log("已清理失效的启动快捷方式：" + fileName);
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    private static bool IsOurRunName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        if (string.Equals(name, LegacyValueName, StringComparison.OrdinalIgnoreCase)) return true;
+        return name.EndsWith("_autostart", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsOurShortcutName(string fileName)
+    {
+        if (string.IsNullOrEmpty(fileName)) return false;
+        if (string.Equals(fileName, LegacyShortcutName, StringComparison.OrdinalIgnoreCase)) return true;
+        return fileName.IndexOf("timedis", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>卸载时移除本程序自己的自启项与失效旧项</summary>
+    public static void RemoveForUninstall()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
+            if (key != null)
+            {
+                try { key.DeleteValue(ValueName, false); } catch { }
+            }
+        }
+        catch { }
+        DeleteRunValueIfSelf(LegacyValueName);
+        DeleteStartupShortcutIfSelf(ShortcutName);
+        DeleteStartupShortcutIfSelf(LegacyShortcutName);
+        CleanupStaleEntries();
     }
 
     // 注册表
@@ -131,7 +210,7 @@ public static class AutoStart
         string target = ReadShortcutTarget(path);
         if (target.Length == 0) return false;
         bool same = SamePath(target, CurrentExePath);
-        if (!same) ConfigStore.Log("启动目录快捷方式指向其他程序（" + target + "），判定为未启用");
+        if (!same) ConfigStore.Log("启动文件夹里的快捷方式指向其他程序（" + target + "），未算作本程序自启");
         return same;
     }
 

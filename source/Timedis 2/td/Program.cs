@@ -76,7 +76,7 @@ internal static class Program
             if (ConfigStore.ProbeWritable()) return;
             MessageBox.Show(
                 "当前程序所在目录不可写，设置将无法保存，日志也不会生成。\n\n" +
-                "请把 timedis.exe 放到可写的目录（例如用户目录、U 盘）后再运行。\n" +
+                "请把本程序放到可写的目录（例如用户目录、U 盘）后再运行。\n" +
                 "程序仍可正常显示时钟。",
                 "Timedis", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
