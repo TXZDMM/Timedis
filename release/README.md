@@ -1,6 +1,6 @@
 # 发行包
 
-解压即用，不需要安装；首次运行会在 exe 同级创建配置目录：标准版 `data time\`，贝塔版 `data time-bate\`（自定义音频放 `userdata\`）。
+解压即用，不需要安装；首次运行会在 exe 同级创建配置目录：标准版 `data time\`，贝塔版 `data time-bate\` 与 `userdata\`（自定义音频放 `userdata\`）。
 
 所有文件命名规则：`timedis V版本号_net最低要求.exe`（测试版在 timedis 后加 `-bate`），例如 `timedis V1.0.4_net4.0.exe`、`timedis-bate V1.1.0_net4.0.exe`。同名的 `.exe.config` 必须和 exe 放在一起。
 

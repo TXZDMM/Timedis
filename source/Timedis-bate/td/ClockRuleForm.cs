@@ -211,7 +211,7 @@ internal sealed class ClockRuleForm : Form
         eRow2.Controls.Add(_charCk);
         AddSpanLabel(eRow2, "单字(ms)：", 86);
         _charNum.SetBounds(0, 0, 60, 26);
-        _charNum.Minimum = 20; _charNum.Maximum = 1000; _charNum.Increment = 10;
+        _charNum.Minimum = 20; _charNum.Maximum = 1000; _charNum.Increment = 1;
         eRow2.Controls.Add(_charNum);
 
         // 独立横幅滚动
@@ -231,7 +231,7 @@ internal sealed class ClockRuleForm : Form
         eRow3.Controls.Add(_bannerDir);
         AddSpanLabel(eRow3, "速度：", 96);
         _bannerSpeed.SetBounds(0, 0, 50, 26);
-        _bannerSpeed.Minimum = 16; _bannerSpeed.Maximum = 500; _bannerSpeed.Increment = 4;
+        _bannerSpeed.Minimum = 16; _bannerSpeed.Maximum = 500; _bannerSpeed.Increment = 1;
         eRow3.Controls.Add(_bannerSpeed);
 
         // 拉出方向

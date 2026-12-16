@@ -62,12 +62,12 @@ internal sealed class ClockRuleForm : Form
         _minute.ValueChanged += (s, e) => UpdateTimePreview();
         y += 26;
         _timePreview.SetBounds(100, y, 260, 18); _timePreview.ForeColor = Color.Gray; _timePreview.AutoSize = true; Controls.Add(_timePreview); y += 34;
-        AddLabel("文本：", 18, y); _text.SetBounds(100, y - 3, 250, 26); _text.MaxLength = 30; _text.TextChanged += (s, e) => UpdateCount(); Controls.Add(_text); y += 34;
+        AddLabel("文本：", 18, y); _text.SetBounds(100, y - 3, 250, 26); _text.MaxLength = 32767; _text.TextChanged += (s, e) => UpdateCount(); Controls.Add(_text); y += 34;
         _count.SetBounds(100, y, 250, 20); _count.ForeColor = Color.Gray; Controls.Add(_count); y += 32;
         AddLabel("显示秒数：", 18, y); _seconds.SetBounds(100, y - 3, 120, 26); _seconds.DropDownStyle = ComboBoxStyle.DropDownList;
         _seconds.Items.AddRange(new object[] { "2 秒", "5 秒", "10 秒", "自定义" });
         _seconds.SelectedIndexChanged += (s, e) => _customSeconds.Enabled = _seconds.SelectedIndex == 3;
-        Controls.Add(_seconds); _customSeconds.SetBounds(235, y - 2, 70, 26); _customSeconds.Minimum = 1; _customSeconds.Maximum = 60; _customSeconds.Increment = 1; Controls.Add(_customSeconds); y += 42;
+        Controls.Add(_seconds); _customSeconds.SetBounds(235, y - 2, 70, 26); _customSeconds.Minimum = 1; _customSeconds.Maximum = 3600; _customSeconds.Increment = 1; Controls.Add(_customSeconds); y += 42;
         AddLabel("启用：", 18, y); _repeat.SetBounds(100, y - 3, 150, 26); _repeat.DropDownStyle = ComboBoxStyle.DropDownList;
         _repeat.Items.AddRange(new object[] { "重复", "仅一次", "禁用" }); Controls.Add(_repeat); y += 42;
         AddLabel("声音：", 18, y); _sound.SetBounds(100, y - 3, 150, 26); _sound.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -91,7 +91,7 @@ internal sealed class ClockRuleForm : Form
         _minute.Value = total % 60;
         _text.Text = _rule.Text;
         _seconds.SelectedIndex = _rule.DisplaySeconds == 2 ? 0 : _rule.DisplaySeconds == 5 ? 1 : _rule.DisplaySeconds == 10 ? 2 : 3;
-        _customSeconds.Value = JsonMini.Clamp(_rule.DisplaySeconds, 1, 60);
+        _customSeconds.Value = JsonMini.Clamp(_rule.DisplaySeconds, 1, 3600);
         _customSeconds.Enabled = _seconds.SelectedIndex == 3;
         _repeat.SelectedIndex = (int)_rule.RepeatMode;
         _sound.SelectedIndex = _rule.PlaySound ? 0 : 1;
@@ -110,17 +110,15 @@ internal sealed class ClockRuleForm : Form
 
     private void UpdateCount()
     {
-        double count = _text.Text.Sum(ch => char.IsPunctuation(ch) || char.IsSymbol(ch) ? 0.5 : 1.0);
-        _count.Text = $"{count:0.#}/15 字（标点按 0.5 字计）";
-        _count.ForeColor = count > 15 ? Color.Red : Color.Gray;
+        _count.Text = $"已输入 {_text.Text.Length} 字";
+        _count.ForeColor = Color.Gray;
     }
 
     private bool SaveRule()
     {
-        double count = _text.Text.Sum(ch => char.IsPunctuation(ch) || char.IsSymbol(ch) ? 0.5 : 1.0);
-        if (string.IsNullOrWhiteSpace(_text.Text) || count > 15 || _text.Text.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.PrivateUse))
+        if (string.IsNullOrWhiteSpace(_text.Text) || _text.Text.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.PrivateUse))
         {
-            MessageBox.Show(this, "文本不能为空，最多 15 字；请使用系统支持的常用字符。", "文本无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "文本不能为空；请使用系统支持的常用字符。", "文本无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             _text.Focus(); return false;
         }
         _rule.DayMode = (ClockDayMode)_day.SelectedIndex;

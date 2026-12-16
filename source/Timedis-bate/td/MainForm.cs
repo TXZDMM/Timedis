@@ -183,7 +183,7 @@ public class MainForm : Form
         ApplyPixelShiftSettings();
         // 显示层级：只用窗口状态事件（前台切换/最小化恢复）触发判断，不扫进程、不轮询
         _winEventProc = OnForegroundChanged;
-        if (_cfg.LayerFullscreen || _cfg.LayerVideo || _cfg.LayerClassroom || _cfg.AdaptiveWindowState)
+        if (NeedsLayerHooks)
         {
             _winEventHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_MINIMIZEEND,
                 IntPtr.Zero, _winEventProc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
@@ -237,6 +237,11 @@ public class MainForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        // 旧配置可能把负坐标副屏位置与 ScreenIndex=0 一起保存：启动时按坐标反推所属屏幕，不影响设置页手动切换屏幕
+        if (_cfg.Position == PositionPreset.None
+            && _cfg.WindowX != AppConfig.WindowCoordUnset
+            && _cfg.WindowY != AppConfig.WindowCoordUnset)
+            SyncScreenIndex(new Point(_cfg.WindowX, _cfg.WindowY), Size);
         ApplyPosition(false);
         ApplyTopmost(_cfg.Topmost, save: false);
     }
@@ -254,6 +259,7 @@ public class MainForm : Form
         RefreshTimeCalibration();
         if (_cfg.TimeCalibration != TimeCalibrationMode.System) _calibrationTimer.Start();
         _timer.Start();
+        if (NeedsLayerHooks) EvaluateLayering();
     }
 
     /// <summary>为窗口添加 WS_EX_LAYERED 扩展样式…</summary>
@@ -288,22 +294,32 @@ public class MainForm : Form
         base.OnFormClosing(e);
     }
 
-    /// <summary>设置页修改层级选项后重新挂/摘事件钩子（不常驻轮询）</summary>
+    private bool HasLayerOptions =>
+        _cfg.LayerFullscreen || _cfg.LayerVideo || _cfg.LayerClassroom || _cfg.AdaptiveWindowState;
+
+    private bool NeedsLayerHooks => HasLayerOptions || _cfg.HideInFullscreen;
+
+    /// <summary>设置页修改层级选项后重新挂/摘事件钩子（不常驻轮询；单独勾选独占全屏隐藏时也需要钩子）</summary>
     public void ApplyLayerSettings()
     {
-        bool need = _cfg.LayerFullscreen || _cfg.LayerVideo || _cfg.LayerClassroom || _cfg.AdaptiveWindowState;
+        bool need = NeedsLayerHooks;
         if (need && _winEventHook == IntPtr.Zero)
         {
             _winEventHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_MINIMIZEEND,
                 IntPtr.Zero, _winEventProc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
         }
-        else if (!need && _winEventHook != IntPtr.Zero)
+        if (!need)
         {
-            Native.UnhookWinEvent(_winEventHook);
-            _winEventHook = IntPtr.Zero;
-            RestoreLayerState();
+            if (_winEventHook != IntPtr.Zero)
+            {
+                Native.UnhookWinEvent(_winEventHook);
+                _winEventHook = IntPtr.Zero;
+            }
+            _reassertTimer.Stop();
+            EndFullscreenSession();
+            return;
         }
-        if (need) EvaluateLayering();
+        EvaluateLayering();
     }
 
     /// <summary>设置页修改提醒动效后重新采样（不影响正在播放的提醒）</summary>
@@ -325,18 +341,56 @@ public class MainForm : Form
     /// <summary>前景窗口变化瞬间判断一次：先尝试置顶，再用 WindowFromPoint…</summary>
     private void EvaluateLayering()
     {
-        if (IsDisposed) return;
+        if (IsDisposed || _pauseHidden) return;
+        bool hasLayer = HasLayerOptions;
         bool boost = _cfg.LayerFullscreen || _cfg.LayerVideo || _cfg.LayerClassroom;
-        if (!boost && !_cfg.AdaptiveWindowState) { EndFullscreenSession(); return; }
+        if (!hasLayer && !_cfg.HideInFullscreen) { EndFullscreenSession(); return; }
         IntPtr fg = Native.GetForegroundWindow();
         if (fg == IntPtr.Zero || fg == Handle) return;
         // 两种判定分开：严格全屏（覆盖整块屏幕，多为独占）才允许临时隐藏
         bool strictFullscreen = Beta.IsFullscreen(fg, out Rectangle fsRect);
-        if (!strictFullscreen && !Beta.CoversWorkArea(fg, out fsRect))
+        bool coversWorkArea = strictFullscreen || Beta.CoversWorkArea(fg, out fsRect);
+
+        // 未开启任何显示层级、只勾选“独占全屏遮挡时临时隐藏”：只为严格全屏做隐藏/恢复
+        if (!hasLayer)
+        {
+            if (!strictFullscreen)
+            {
+                EndFullscreenSession();
+                return;
+            }
+            if (_layerHidden)
+            {
+                if (_cfg.HideInFullscreen) return;
+                EndFullscreenSession();
+                return;
+            }
+            if (!_cfg.HideInFullscreen) { EndFullscreenSession(); return; }
+            // 提醒播放期间保持已有全屏会话，不在这里结束；提醒结束后按会话状态决定是否隐藏回去
+            if (_activeClockRule != null) return;
+            if (IsClockVisible()) return;
+            _layerSavedBounds = new Rectangle(Location, Size);
+            if (TryMoveToFreeScreen(fsRect) && IsClockVisible()) return;
+            _layerFullscreenActive = true;
+            _layerHidden = true;
+            Hide();
+            ConfigStore.Log("全屏窗口遮挡，已暂时隐藏时钟");
+            return;
+        }
+
+        if (!coversWorkArea)
         {
             EndFullscreenSession();
             return;
         }
+
+        // 原先因全屏被隐藏，但现在选项关闭或已不再是严格全屏：先恢复并继续按层级选项重新评估
+        if (_layerHidden)
+        {
+            if (_cfg.HideInFullscreen && strictFullscreen) return;
+            EndFullscreenSession();
+        }
+
         if (_activeClockRule != null) return;
 
         if (!_layerFullscreenActive)
@@ -403,17 +457,23 @@ public class MainForm : Form
     {
         try
         {
-            if (_pauseHidden && DateTime.Now >= _cfg.TemporaryDisabledUntil) { RestoreFromPause(); return; }
-            if (_pauseHidden) UpdateTrayText(); // 暂停期间剩余分钟随时间递减
+            if (_pauseHidden)
+            {
+                if (DateTime.Now >= _cfg.TemporaryDisabledUntil) { RestoreFromPause(); return; }
+                UpdateTrayText(); // 暂停期间剩余分钟随时间递减
+                return; // 临时关闭期间即使全屏结束也不要把时钟显示出来
+            }
             if (IsDisposed || _exiting) return;
-            // 被「严格全屏」判定藏起来后，前台其实已经不是全屏：立刻恢复显示
+            // 被「严格全屏」判定藏起来后：只有“配置仍要求隐藏且前台仍是严格全屏”才继续隐藏
             if (_layerHidden)
             {
                 IntPtr fg = Native.GetForegroundWindow();
-                if (fg == IntPtr.Zero || fg == Handle || !Beta.IsFullscreen(fg, out _))
+                bool stillNeedHide = _cfg.HideInFullscreen && fg != IntPtr.Zero && fg != Handle
+                    && Beta.IsFullscreen(fg, out _);
+                if (!stillNeedHide)
                 {
                     if (_layerFullscreenActive) EndFullscreenSession();
-                    else { _layerHidden = false; Show(); ConfigStore.Log("全屏窗口已关闭，恢复显示时钟"); }
+                    else { _layerHidden = false; Show(); ConfigStore.Log("全屏遮挡结束，恢复显示时钟"); }
                 }
                 return;
             }
@@ -524,8 +584,11 @@ public class MainForm : Form
         if (_layerHidden)
         {
             _layerHidden = false;
-            Show();
-            ConfigStore.Log("全屏窗口已关闭，恢复显示时钟");
+            if (!_pauseHidden)
+            {
+                Show();
+                ConfigStore.Log("全屏遮挡结束，恢复显示时钟");
+            }
         }
         RestoreLayerState();
     }
@@ -627,6 +690,7 @@ public class MainForm : Form
         try { Microsoft.Win32.SystemEvents.PowerModeChanged -= _powerHandler; } catch { }
         try { Microsoft.Win32.SystemEvents.TimeChanged -= _timeChangedHandler; } catch { }
         try { _watchTimer.Stop(); } catch { }
+        DisposeBannerWindow();
         if (_winEventHook != IntPtr.Zero) { Native.UnhookWinEvent(_winEventHook); _winEventHook = IntPtr.Zero; }
         if (_noticeFontOwned) { try { _noticeFont?.Dispose(); } catch { } }
         if (_memDc != IntPtr.Zero) { Native.DeleteDC(_memDc); _memDc = IntPtr.Zero; }
@@ -1056,8 +1120,11 @@ public class MainForm : Form
             int totalWidth = baseW + _noticePanelWidth;
             int x = fromLeft ? _baseLocation.X - _noticePanelWidth : _baseLocation.X;
             if (_cfg.NoticeMovesClock)
+            {
+                // 时钟与面板作为一个整体在屏幕内平移；不能再把时钟按原坐标反推回去，否则面板会被窗口/屏幕裁切或压住时钟
                 x = JsonMini.Clamp(x, workingArea.Left, Math.Max(workingArea.Left, workingArea.Right - totalWidth));
-            _noticeClockOffset = _baseLocation.X - x;
+            }
+            _noticeClockOffset = fromLeft ? _noticePanelWidth : 0;
             Bounds = new Rectangle(new Point(x, windowY), new Size(totalWidth, windowH));
         }
 
@@ -1541,7 +1608,7 @@ public class MainForm : Form
             bool secondRight = !firstRight;
             bool secondUp = !firstUp;
             int SpaceTo(bool right, bool up) => Math.Min(right ? roomRight : roomLeft, up ? roomUp : roomDown);
-            int desiredTileSize = Math.Max(28, JsonMini.Clamp(_cfg.MouseAvoidanceTileSize, 28, 140));
+            int desiredTileSize = JsonMini.Clamp(_cfg.MouseAvoidanceTileSize, AppConfig.TileSizeMin, AppConfig.TileSizeMax);
             int firstSpace = SpaceTo(firstRight, firstUp);
             int secondSpace = SpaceTo(secondRight, secondUp);
             bool useFirst = firstSpace >= desiredTileSize || firstSpace >= secondSpace;
@@ -1660,16 +1727,18 @@ public class MainForm : Form
         if (bg.A > 0)
         {
             using var bgBrush = new SolidBrush(bg);
-            if (_activeClockRule?.BannerScroll == true)
+            int bgX = bounds.X, bgY = bounds.Y, bgW = bounds.Width, bgH = bounds.Height;
+            if (_activeClockRule != null && _activeClockRule.BannerScroll != true)
             {
-                // 横幅已经画在独立层里，这里只铺时钟本体，窗口不再为横幅让位
-                g.FillRectangle(bgBrush, bounds.X - 3, bounds.Y - 3, bounds.Width + 6, bounds.Height + 6);
+                // 常规提醒拉出/收回期间，窗口已经扩展到整个面板；这里只先铺时钟本体，
+                // 面板背景交给 DrawNoticePanel 按 reveal 裁剪绘制，避免背景整块瞬间出现。
+                bgX += _noticeClockOffset;
+                bgY += _noticeClockOffsetY;
+                bgW = _noticeBaseWidth;
+                bgH = _noticeBaseHeight;
             }
-            else
-            {
-                // 外扩 3px：防烧屏平移后四周不露出缝隙
-                g.FillRectangle(bgBrush, bounds.X - 3, bounds.Y - 3, bounds.Width + 6, bounds.Height + 6);
-            }
+            // 外扩 3px：防烧屏平移后四周不露出缝隙
+            g.FillRectangle(bgBrush, bgX - 3, bgY - 3, bgW + 6, bgH + 6);
         }
 
         if (drawTime && _activeClockRule != null)
@@ -1824,30 +1893,38 @@ public class MainForm : Form
             return;
         }
 
-        // 左右侧：时钟与年月日排在同一行，各自按自己的对齐方式定位，两个对齐选项都生效
+        // 左右侧：先各自按设定对齐；若独立对齐会重叠或颠倒顺序，则退回为一个整体按时钟对齐、日期紧邻时钟
         if (date.Length > 0)
         {
             SizeF timeSz = g.MeasureString(time, _font, PointF.Empty, StringFormat.GenericTypographic);
             SizeF dateSz = g.MeasureString(date, _dateFont, PointF.Empty, StringFormat.GenericTypographic);
             float blockWidth = timeSz.Width + DateHorizontalGap + dateSz.Width;
-            float startX = x;
-            if (clockAlign == TextAlignMode.Center) startX = x + Math.Max(0f, (areaWidth - blockWidth) / 2f);
-            else if (clockAlign == TextAlignMode.Right) startX = x + Math.Max(0f, areaWidth - blockWidth);
+            float timeX = AlignX(x, areaWidth, timeSz.Width, clockAlign);
+            float dateX = AlignX(x, areaWidth, dateSz.Width, dateAlign);
             float lineH = Math.Max(_font.GetHeight(), _dateFont.GetHeight());
             float y = bounds.Y + _pad + Math.Max(0f, (areaHeight - lineH) / 2f);
             float dateY = y + (_font.GetHeight() - _dateFont.GetHeight());
+            float blockX = AlignX(x, areaWidth, blockWidth, clockAlign);
 
             if (_cfg.DatePosition == DatePosition.Left)
             {
-                DrawTextLine(g, date, _dateFont, startX, dateSz.Width, TextAlignMode.Left, dateY);
-                float timeX = startX + dateSz.Width + DateHorizontalGap;
-                DrawTextLine(g, time, _font, timeX, Math.Max(1f, x + areaWidth - timeX), clockAlign, y);
+                if (dateX + dateSz.Width + DateHorizontalGap > timeX)
+                {
+                    dateX = blockX;
+                    timeX = blockX + dateSz.Width + DateHorizontalGap;
+                }
+                DrawTextLine(g, date, _dateFont, dateX, dateSz.Width, TextAlignMode.Left, dateY);
+                DrawTextLine(g, time, _font, timeX, timeSz.Width, TextAlignMode.Left, y);
             }
             else
             {
-                DrawTextLine(g, time, _font, startX, timeSz.Width, TextAlignMode.Left, y);
-                float dateX = startX + timeSz.Width + DateHorizontalGap;
-                DrawTextLine(g, date, _dateFont, dateX, Math.Max(1f, x + areaWidth - dateX), dateAlign, dateY);
+                if (timeX + timeSz.Width + DateHorizontalGap > dateX)
+                {
+                    timeX = blockX;
+                    dateX = blockX + timeSz.Width + DateHorizontalGap;
+                }
+                DrawTextLine(g, time, _font, timeX, timeSz.Width, TextAlignMode.Left, y);
+                DrawTextLine(g, date, _dateFont, dateX, dateSz.Width, TextAlignMode.Left, dateY);
             }
             return;
         }
@@ -1855,6 +1932,13 @@ public class MainForm : Form
         float singleH = _font.GetHeight();
         float singleY = bounds.Y + _pad + Math.Max(0f, (areaHeight - singleH) / 2f);
         DrawTextLine(g, FormatText(now), _font, x, areaWidth, clockAlign, singleY);
+    }
+
+    private static float AlignX(float x, float areaWidth, float contentWidth, TextAlignMode align)
+    {
+        if (align == TextAlignMode.Center) return x + Math.Max(0f, (areaWidth - contentWidth) / 2f);
+        if (align == TextAlignMode.Right) return x + Math.Max(0f, areaWidth - contentWidth);
+        return x;
     }
 
     /// <summary>绘制单行文字：在 [x, x+areaWidth] 内按对齐方式定位…</summary>
@@ -2095,8 +2179,8 @@ public class MainForm : Form
             case PositionPreset.BottomRight: x = wa.Right - Width - CornerMargin; y = wa.Bottom - Height - CornerMargin; break;
             default:
                 // 默认位置：屏幕右上偏内（1920×1080 上即 1600,80）
-                x = _cfg.WindowX >= 0 ? _cfg.WindowX : wa.Right - 320;
-                y = _cfg.WindowY >= 0 ? _cfg.WindowY : wa.Top + 80;
+                x = _cfg.WindowX != AppConfig.WindowCoordUnset ? _cfg.WindowX : wa.Right - 320;
+                y = _cfg.WindowY != AppConfig.WindowCoordUnset ? _cfg.WindowY : wa.Top + 80;
                 break;
         }
         if (_cfg.AllowOffscreenText)
@@ -2220,6 +2304,19 @@ public class MainForm : Form
         }
     }
 
+    /// <summary>拖动/应用坐标后同步配置中的屏幕索引，避免后续工作区按旧屏计算</summary>
+    private void SyncScreenIndex(Point location, Size size)
+    {
+        var screens = Screen.AllScreens;
+        if (screens.Length == 0) return;
+        var center = new Point(location.X + size.Width / 2, location.Y + size.Height / 2);
+        var screen = Screen.FromPoint(center);
+        for (int i = 0; i < screens.Length; i++)
+        {
+            if (screens[i].DeviceName == screen.DeviceName) { _cfg.ScreenIndex = i; break; }
+        }
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
@@ -2230,6 +2327,9 @@ public class MainForm : Form
             _cfg.Position = PositionPreset.None;
             _cfg.WindowX = _avoidCanvasActive || _avoidCompact ? _baseLocation.X : Left;
             _cfg.WindowY = _avoidCanvasActive || _avoidCompact ? _baseLocation.Y : Top;
+            if (!(_avoidCanvasActive || _avoidCompact)) _baseLocation = new Point(_cfg.WindowX, _cfg.WindowY);
+            SyncScreenIndex(new Point(_cfg.WindowX, _cfg.WindowY),
+                _avoidCanvasActive || _avoidCompact ? new Size(_avoidBaseWidth, _avoidBaseHeight) : Size);
             ConfigStore.Save(_cfg);
             ConfigStore.Log("时钟位置改变：(" + _cfg.WindowX + "," + _cfg.WindowY + ")");
         }
@@ -2336,10 +2436,17 @@ public class MainForm : Form
         }
         _pauseHidden = true;
         if (Visible) Hide();
+        EndFullscreenSession();
         if (_resumeItem != null) _resumeItem.Enabled = true;
         UpdateTrayText();
         UpdateTrayIcon();
         ConfigStore.Log("临时关闭：直到 " + _cfg.TemporaryDisabledUntil.ToString("yyyy-MM-dd HH:mm"));
+    }
+
+    /// <summary>恢复默认后立即解除临时关闭状态，不等下一轮看门狗</summary>
+    public void ApplyResetRuntimeState()
+    {
+        if (_pauseHidden && _cfg.TemporaryDisabledUntil <= DateTime.Now) RestoreFromPause();
     }
 
     private void RestoreFromPause()
@@ -2352,11 +2459,14 @@ public class MainForm : Form
         if (_resumeItem != null) _resumeItem.Enabled = false;
         if (was)
         {
+            _layerHidden = false;
             if (!Visible) Show();
+            EvaluateLayering();
             EnsureTopmost();
             _forceRedraw = true;
             RenderFrame();
-            ConfigStore.Log("临时关闭结束：时钟恢复显示");
+            if (_layerHidden) ConfigStore.Log("临时关闭结束，但当前仍在全屏遮挡，继续隐藏");
+            else ConfigStore.Log("临时关闭结束：时钟恢复显示");
         }
         UpdateTrayText();
         UpdateTrayIcon();
@@ -2522,6 +2632,36 @@ public class MainForm : Form
 
     // 设置应用（实时生效 + 持久化）
 
+    /// <summary>横幅播放中若改了外观/字号/透明度，按当前配置重算尺寸与样式，不重新开始滚动</summary>
+    private void RefreshActiveBannerStyle()
+    {
+        if (_activeClockRule?.BannerScroll != true || _bannerWindow == null || _bannerWindow.IsDisposed) return;
+        var rule = _activeClockRule;
+        var screen = Screen.FromPoint(_baseLocation).Bounds;
+        var workingArea = WorkingArea();
+        int w = Math.Max(240, screen.Width);
+        SetNoticeFont(FitNoticeFont(rule.Text, w - _pad * 2 - _cfg.OutlineWidth * 2));
+        SizeF sz = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
+        CacheSingleNoticeLine(rule.Text ?? "", sz);
+        _bannerTextWidth = (int)Math.Ceiling(sz.Width);
+        int bannerH = JsonMini.Clamp((int)Math.Ceiling(sz.Height) + 4 + _cfg.OutlineWidth * 2, 24,
+                                     Math.Max(24, workingArea.Height - 24));
+        _bannerBandHeight = bannerH;
+        _noticePanelWidth = w;
+        _noticePanelHeight = bannerH;
+        int clockY = _baseLocation.Y;
+        bool above = clockY - bannerH >= workingArea.Top;
+        int bandTop = above ? clockY - bannerH : clockY + _noticeBaseHeight;
+        bandTop = JsonMini.Clamp(bandTop, workingArea.Top, Math.Max(workingArea.Top, workingArea.Bottom - bannerH));
+        _bannerBandAbove = above;
+        _bannerBandRect = new Rectangle(screen.Left, bandTop, screen.Width, bannerH);
+        _noticeTextColor = _cfg.TextColor;
+        int pxPerSec = 20 + JsonMini.Clamp(rule.BannerSpeedMs, 16, 500) / 2;
+        _bannerWindow.AnchorBottom = above;
+        _bannerWindow.RefreshStyle(rule.Text ?? "", _noticeFont, _cfg.TextColor, _cfg.BackgroundColor, _cfg.OutlineColor,
+            _cfg.OutlineWidth, _bannerBandRect, rule.BannerRightToLeft, pxPerSec, _cfg.Opacity);
+    }
+
     private void RebuildFont()
     {
         if (_noticeFontOwned) { try { _noticeFont?.Dispose(); } catch { } }
@@ -2542,6 +2682,7 @@ public class MainForm : Form
         // 年月日使用更小的字号，跟随主字号与缩放联动
         _dateFont = new Font(name, Math.Max(10f, effSize * DateFontScale), style, GraphicsUnit.Pixel);
         _noticeFont = _font;
+        _noticeFontOwned = false;
     }
 
     public void ApplyPierce(bool on)
@@ -2628,6 +2769,7 @@ public class MainForm : Form
     {
         _cfg.Opacity = JsonMini.Clamp(value, 10, 100);
         ConfigStore.Log("设置变更：窗口及躲避方块不透明度=" + _cfg.Opacity + "%");
+        RefreshActiveBannerStyle();
         _forceRedraw = true;
         RenderFrame();
         ConfigStore.Save(_cfg);
@@ -2640,6 +2782,7 @@ public class MainForm : Form
         ConfigStore.Log("设置变更：字体大小=" + _cfg.FontSize);
         RebuildFont();
         RecalcSize();
+        RefreshActiveBannerStyle();
         RenderFrame();
         ConfigStore.Save(_cfg);
         SyncSettings();
@@ -2650,6 +2793,7 @@ public class MainForm : Form
         ConfigStore.Log("设置变更：外观参数");
         RebuildFont();
         RecalcSize();
+        RefreshActiveBannerStyle();
         _forceRedraw = true;
         RenderFrame();
         ConfigStore.Save(_cfg);
@@ -2679,7 +2823,9 @@ public class MainForm : Form
         _cfg.Position = PositionPreset.None;
         _cfg.WindowX = x;
         _cfg.WindowY = y;
+        SyncScreenIndex(new Point(x, y), Size);
         ApplyPosition(true);
+        ConfigStore.Save(_cfg);
     }
 
     public void ApplyScreen(int index)

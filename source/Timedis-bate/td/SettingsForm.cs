@@ -374,9 +374,11 @@ public class SettingsForm : Form
             catch (Exception ex) { ConfigStore.Log("下载链接打开失败：" + ex.Message); }
         };
         page.Controls.Add(website);
+        string exeName = System.IO.Path.GetFileName(Application.ExecutablePath);
+        string cmd = exeName.IndexOf(' ') >= 0 ? "\"" + exeName + "\"" : exeName;
         page.Controls.Add(new Label
         {
-            Text = "支持的 CMD 命令：\n  timedis2 setting\n  timedis2 testclock\n  timedis2 -pierce [on|off]\n  timedis2 avoid [on|off]\n  timedis2 pause10 / pause120 / pauseday\n  timedis2 exit",
+            Text = "支持的 CMD 命令（按当前 exe 文件名）：\n  " + cmd + " setting\n  " + cmd + " testclock\n  " + cmd + " -pierce [on|off]\n  " + cmd + " avoid [on|off]\n  " + cmd + " pause10 / pause120 / pauseday\n  " + cmd + " exit",
             AutoSize = true, Location = new Point(24, 148), Font = new Font("Consolas", 10f),
         });
         var uninstall = new Button { Text = "卸载程序", Location = new Point(24, 272), Size = new Size(110, 30) };
@@ -491,7 +493,7 @@ public class SettingsForm : Form
         // 行：字号 / 字重
         var row2 = NewRow(typography, RowH);
         AddLabel(row2, "字号：", 58);
-        _sizeNum = AddNum(row2, 82, 12, 288, 2);
+        _sizeNum = AddNum(row2, 82, 12, 288, 1);
         _sizeNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.FontSize = (float)_sizeNum.Value; _main.ApplyAppearance(); } };
         AddSpanLabel(row2, "像素", 64);
         AddLabel(row2, "字重：", 64);
@@ -542,11 +544,11 @@ public class SettingsForm : Form
         var row6 = NewRow(typography, RowH);
         AddLabel(row6, "纯背景尺寸：", 110);
         AddSpanLabel(row6, "宽", 24);
-        _betaBgWNum = AddNum(row6, 60, 0, 3000, 2);
+        _betaBgWNum = AddNum(row6, 60, 0, 3000, 1);
         _betaBgWNum.Value = JsonMini.Clamp(_cfg.PlainBgWidth, 0, 3000);
         _betaBgWNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.PlainBgWidth = (int)_betaBgWNum.Value; ConfigStore.Save(_cfg); _main.ApplyDisplayOptions(); } };
         AddSpanLabel(row6, "高", 24);
-        _betaBgHNum = AddNum(row6, 60, 0, 3000, 2);
+        _betaBgHNum = AddNum(row6, 60, 0, 3000, 1);
         _betaBgHNum.Value = JsonMini.Clamp(_cfg.PlainBgHeight, 0, 3000);
         _betaBgHNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.PlainBgHeight = (int)_betaBgHNum.Value; ConfigStore.Save(_cfg); _main.ApplyDisplayOptions(); } };
 
@@ -581,10 +583,10 @@ public class SettingsForm : Form
         // 行：窗口尺寸
         var sRow4 = NewRow(surface, RowH);
         AddLabel(sRow4, "窗口尺寸：", 104);
-        _widthNum = AddNum(sRow4, 72, 0, 4000, 10);
+        _widthNum = AddNum(sRow4, 72, 0, 4000, 1);
         _widthNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.WindowWidth = (int)_widthNum.Value; _main.ApplyAppearance(); } };
         AddSpanLabel(sRow4, "高：", 34);
-        _heightNum = AddNum(sRow4, 72, 0, 4000, 10);
+        _heightNum = AddNum(sRow4, 72, 0, 4000, 1);
         _heightNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.WindowHeight = (int)_heightNum.Value; _main.ApplyAppearance(); } };
         var resetBtn = new Button { Text = "重置", Width = 52, Height = 26, Margin = new Padding(8, 0, 0, 0) };
         var sizeHint = AddSpanLabel(sRow4, "0=自适应", 80);
@@ -629,9 +631,9 @@ public class SettingsForm : Form
 
         var row2 = NewRow(g, RowH);
         AddLabel(row2, "坐标 X：", 90);
-        _xNum = AddNum(row2, 96, -8000, 8000, 1);
+        _xNum = AddNum(row2, 96, -32000, 32000, 1);
         AddSpanLabel(row2, "Y：", 32);
-        _yNum = AddNum(row2, 96, -8000, 8000, 1);
+        _yNum = AddNum(row2, 96, -32000, 32000, 1);
         var applyBtn = new Button { Text = "应用坐标", Width = 84, Height = 26, Margin = new Padding(8, 0, 0, 0) };
         applyBtn.Click += (s, e) => { if (!_loading) _main.ApplyCustomPosition((int)_xNum.Value, (int)_yNum.Value); };
         row2.Controls.Add(applyBtn);
@@ -693,7 +695,7 @@ public class SettingsForm : Form
         var row3 = NewRow(g, 30);
         _betaHideCk = AddCheck(row3, "独占全屏遮挡时临时隐藏");
         _betaHideCk.Checked = _cfg.HideInFullscreen;
-        _betaHideCk.CheckedChanged += (s, e) => { if (!_loading) { _cfg.HideInFullscreen = _betaHideCk.Checked; ConfigStore.Save(_cfg); } };
+        _betaHideCk.CheckedChanged += (s, e) => { if (!_loading) { _cfg.HideInFullscreen = _betaHideCk.Checked; ConfigStore.Save(_cfg); _main.ApplyLayerSettings(); } };
 
         FinishGroups(g);
     }
@@ -745,9 +747,9 @@ public class SettingsForm : Form
             if (_avoidSizeNum != null) _avoidSizeNum.Enabled = _avoidCk.Checked;
         };
         AddLabel(iRow2, "块大小：", 76);
-        _avoidSizeNum = AddNum(iRow2, 62, 28, 140, 2);
+        _avoidSizeNum = AddNum(iRow2, 62, AppConfig.TileSizeMin, AppConfig.TileSizeMax, 1);
         _avoidSizeNum.Enabled = _cfg.MouseAvoidance;
-        _avoidSizeNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.MouseAvoidanceTileSize = (int)_avoidSizeNum.Value; ConfigStore.Save(_cfg); _main.ApplyMouseAvoidance(_cfg.MouseAvoidance); } };
+        _avoidSizeNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.MouseAvoidanceTileSize = (int)_avoidSizeNum.Value; ConfigStore.Save(_cfg); } };
 
         var iRow3 = NewRow(interaction, RowH);
         AddLabel(iRow3, "优先角落：", 92);
@@ -756,18 +758,20 @@ public class SettingsForm : Form
         _betaCornerCombo.SelectedIndex = (int)_cfg.AvoidCornerMode;
         _betaCornerCombo.SelectedIndexChanged += (s, e) => { if (!_loading) { _cfg.AvoidCornerMode = (AvoidCorner)_betaCornerCombo.SelectedIndex; ConfigStore.Save(_cfg); } };
         AddSpanLabel(iRow3, "偏移：", 56);
-        _betaAvoidOffsetNum = AddNum(iRow3, 58, 0, 240, 2);
+        _betaAvoidOffsetNum = AddNum(iRow3, 58, 0, 240, 1);
         _betaAvoidOffsetNum.Value = JsonMini.Clamp(_cfg.AvoidOffset, 0, 240);
         _betaAvoidOffsetNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.AvoidOffset = (int)_betaAvoidOffsetNum.Value; ConfigStore.Save(_cfg); } };
 
         var iRow4 = NewRow(interaction, RowH);
         _autostartCk = AddCheck(iRow4, "开机自启");
+        _autostartCk.CheckedChanged += (s, e) => { if (!_loading) _main.ApplyAutoStart(_autostartCk.Checked); };
         AddLabel(iRow4, "躲避延迟：", 88);
-        _avoidDelayNum = AddNum(iRow4, 58, 3, 5, 1);
+        _avoidDelayNum = AddNum(iRow4, 58, AppConfig.AvoidDelayMin, AppConfig.AvoidDelayMax, 1);
         _avoidDelayNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.MouseAvoidanceDelaySeconds = (int)_avoidDelayNum.Value; ConfigStore.Save(_cfg); } };
 
         var iRow5 = NewRow(interaction, RowH);
         _multipleCk = AddCheck(iRow5, "允许存在多个进程");
+        _multipleCk.CheckedChanged += (s, e) => { if (!_loading) { _cfg.AllowMultipleInstances = _multipleCk.Checked; ConfigStore.Save(_cfg); } };
 
         var iRow6 = NewRow(interaction, RowH);
         // OLED 防烧屏：LCD 无需开启，默认关闭
@@ -793,7 +797,7 @@ public class SettingsForm : Form
             _main.ApplyPixelShiftSettings();
         };
         AddLabel(iRow6, "周期(s)：", 70);
-        _shiftPeriodNum = AddNum(iRow6, 56, 20, 300, 10);
+        _shiftPeriodNum = AddNum(iRow6, 56, 20, 300, 1);
         _shiftPeriodNum.Enabled = _cfg.PixelShiftEnabled;
         _shiftPeriodNum.ValueChanged += (s, e) =>
         {
@@ -861,6 +865,7 @@ public class SettingsForm : Form
 
         var cRow3 = NewRow(clock, RowH);
         _offscreenCk = AddCheck(cRow3, "允许时钟部分文字超出屏幕");
+        _offscreenCk.CheckedChanged += (s, e) => { if (!_loading) { _cfg.AllowOffscreenText = _offscreenCk.Checked; _main.ApplyDisplayOptions(); } };
 
         var cRow4 = NewRow(clock, RowH);
         AddLabel(cRow4, "时间校准：", 96);
@@ -1248,10 +1253,15 @@ public class SettingsForm : Form
         _cfg.DisabledForDate = DateTime.MinValue;
         ConfigStore.Save(_cfg);
         _main.ApplyAppearance();
+        _main.ApplyDisplayOptions();
         _main.ApplyPosition(true);
         _main.ApplyPierce(_cfg.MousePierce);
         _main.ApplyTopmost(_cfg.Topmost);
         _main.ApplyAutoStart(_cfg.AutoStart);
+        _main.ApplyPixelShiftSettings();
+        _main.ApplyMouseAvoidance(_cfg.MouseAvoidance);
+        _main.ApplyResetRuntimeState();
+        _main.ApplyLayerSettings();
         RefreshFromConfig();
         ApplyTheme();
     }
@@ -1310,7 +1320,7 @@ public class SettingsForm : Form
             _avoidCk.Checked = _cfg.MouseAvoidance;
             _avoidCk.Enabled = !_cfg.MousePierce;
             _pierceCk.Enabled = !_cfg.MouseAvoidance;
-            _avoidDelayNum.Value = JsonMini.Clamp(_cfg.MouseAvoidanceDelaySeconds, 3, 5);
+            _avoidDelayNum.Value = JsonMini.Clamp(_cfg.MouseAvoidanceDelaySeconds, AppConfig.AvoidDelayMin, AppConfig.AvoidDelayMax);
             _autostartCk.Checked = _cfg.AutoStart;
             _hourCombo.SelectedIndex = _cfg.Use24Hour ? 0 : 1;
             _ampmCk.Checked = _cfg.ShowAmPm;
@@ -1325,7 +1335,7 @@ public class SettingsForm : Form
             _dayCk.Checked = _cfg.ShowDay;
             _weekCk.Checked = _cfg.ShowWeekday;
             _offscreenCk.Checked = _cfg.AllowOffscreenText;
-            _avoidSizeNum.Value = JsonMini.Clamp(_cfg.MouseAvoidanceTileSize, 28, 140);
+            _avoidSizeNum.Value = JsonMini.Clamp(_cfg.MouseAvoidanceTileSize, AppConfig.TileSizeMin, AppConfig.TileSizeMax);
             _avoidSizeNum.Enabled = _cfg.MouseAvoidance && !_pierceCk.Checked;
             _clockAlignCombo.SelectedIndex = (int)_cfg.ClockTextAlign;
             _dateAlignCombo.SelectedIndex = (int)_cfg.DateTextAlign;

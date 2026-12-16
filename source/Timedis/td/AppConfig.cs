@@ -58,8 +58,14 @@ public class AppConfig
 
     // 位置
     public PositionPreset Position { get; set; } = PositionPreset.None;
-    public int WindowX { get; set; } = -1;
-    public int WindowY { get; set; } = -1;
+    /// <summary>未设置自定义坐标的哨兵；不能用 -1，因为多显示器位于主屏左侧/上方时坐标为负数</summary>
+    public const int WindowCoordUnset = int.MinValue;
+    public const int TileSizeMin = 8;
+    public const int TileSizeMax = 400;
+    public const int AvoidDelayMin = 1;
+    public const int AvoidDelayMax = 60;
+    public int WindowX { get; set; } = WindowCoordUnset;
+    public int WindowY { get; set; } = WindowCoordUnset;
     public int ScreenIndex { get; set; } = 0;
 
     // 功能
@@ -311,6 +317,11 @@ public static class ConfigStore
 
     private static AppConfig Sanitize(AppConfig c)
     {
+        // 旧默认坐标为 (-1,-1)；保留真正位于负坐标副屏的自定义坐标，只迁移旧哨兵
+        if (c.Position == PositionPreset.None && c.WindowX == -1 && c.WindowY == -1)
+        {
+            c.WindowX = AppConfig.WindowCoordUnset; c.WindowY = AppConfig.WindowCoordUnset;
+        }
         c.FontSize = JsonMini.Clamp(c.FontSize, 12f, 288f);
         c.OutlineWidth = JsonMini.Clamp(c.OutlineWidth, 0, 12);
         c.Opacity = JsonMini.Clamp(c.Opacity, 10, 100);
@@ -323,12 +334,12 @@ public static class ConfigStore
         {
             rule.TimeMinutes = JsonMini.Clamp(rule.TimeMinutes, 0, 1439);
             // 显示时长下限 1 秒：0 秒的提醒等于永不显示，旧配置一并纠正
-            rule.DisplaySeconds = JsonMini.Clamp(rule.DisplaySeconds, 1, 60);
+            rule.DisplaySeconds = JsonMini.Clamp(rule.DisplaySeconds, 1, 3600);
             if (string.IsNullOrEmpty(rule.Text)) rule.Text = "提醒";
-            if (rule.Text.Length > 30) rule.Text = rule.Text.Substring(0, 30);
+            if (rule.Text.Length > 32767) rule.Text = rule.Text.Substring(0, 32767);
         }
-        c.MouseAvoidanceDelaySeconds = JsonMini.Clamp(c.MouseAvoidanceDelaySeconds, 3, 5);
-        c.MouseAvoidanceTileSize = JsonMini.Clamp(c.MouseAvoidanceTileSize, 28, 140);
+        c.MouseAvoidanceDelaySeconds = JsonMini.Clamp(c.MouseAvoidanceDelaySeconds, AppConfig.AvoidDelayMin, AppConfig.AvoidDelayMax);
+        c.MouseAvoidanceTileSize = JsonMini.Clamp(c.MouseAvoidanceTileSize, AppConfig.TileSizeMin, AppConfig.TileSizeMax);
         if (c.MousePierce && c.MouseAvoidance)
         {
             // 穿透与躲避互斥：加载时纠正旧配置，并留下可见记录

@@ -14,7 +14,7 @@ namespace Timedis
         private IntPtr _screenDc;
         private IntPtr _memDc;
         private string _text = "";
-        private Font _font = new Font("Microsoft YaHei", 20f);
+        private Font? _font;
         private Color _textColor = Color.White;
         private Color _bgColor = Color.FromArgb(230, 0, 0, 0);
         private Color _outlineColor = Color.Black;
@@ -54,7 +54,8 @@ namespace Timedis
                              Rectangle band, bool rtl, int speedPxPerSec, int opacityPct)
         {
             _text = text ?? "";
-            _font = font;
+            _font?.Dispose();
+            _font = (Font)font.Clone();
             _textColor = textColor;
             _bgColor = bgColor;
             _outlineColor = outlineColor;
@@ -75,6 +76,28 @@ namespace Timedis
             Draw();
         }
 
+        /// <summary>播放中刷新外观（字体/颜色/描边/速度/透明度），不重置滚动进度</summary>
+        public void RefreshStyle(string text, Font font, Color textColor, Color bgColor, Color outlineColor, int outlineWidth,
+                                 Rectangle band, bool rtl, int speedPxPerSec, int opacityPct)
+        {
+            _text = text ?? "";
+            _font?.Dispose();
+            _font = (Font)font.Clone();
+            _textColor = textColor;
+            _bgColor = bgColor;
+            _outlineColor = outlineColor;
+            _outlineWidth = Math.Max(0, outlineWidth);
+            _rtl = rtl;
+            _speedPxPerSec = Math.Max(4, speedPxPerSec);
+            _opacityPct = JsonMini.Clamp(opacityPct, 10, 100);
+            _band = band;
+            if (_shown) Bounds = band;
+            if (_textWidth > 0 && (_shift > _band.Width || _shift < -_textWidth))
+                _shift = _rtl ? _band.Width : -_textWidth;
+            MeasureText();
+            if (_shown) Draw();
+        }
+
         public void HideBand()
         {
             _shown = false;
@@ -89,6 +112,8 @@ namespace Timedis
             _buffer = null;
             if (_memDc != IntPtr.Zero) { try { Native.DeleteDC(_memDc); } catch { } _memDc = IntPtr.Zero; }
             if (_screenDc != IntPtr.Zero) { try { Native.ReleaseDC(IntPtr.Zero, _screenDc); } catch { } _screenDc = IntPtr.Zero; }
+            _font?.Dispose();
+            _font = null;
         }
 
         /// <summary>拖动时钟时同步水平带的位置，保持「带贴时钟上/下沿」的关系</summary>
@@ -129,7 +154,7 @@ namespace Timedis
 
         private void MeasureText()
         {
-            if (_band.Width <= 0 || _band.Height <= 0)
+            if (_band.Width <= 0 || _band.Height <= 0 || _font == null)
             {
                 _textWidth = 0;
                 return;
@@ -142,7 +167,8 @@ namespace Timedis
         private void Draw()
         {
             int w = _band.Width, h = _band.Height;
-            if (w <= 0 || h <= 0) return;
+            var font = _font;
+            if (w <= 0 || h <= 0 || font == null) return;
             if (_buffer == null || _buffer.Width != w || _buffer.Height != h)
             {
                 _buffer?.Dispose();
@@ -162,17 +188,17 @@ namespace Timedis
                 using (var bg = new SolidBrush(_bgColor)) g.FillRectangle(bg, vis);
                 var state = g.Save();
                 g.SetClip(vis, System.Drawing.Drawing2D.CombineMode.Intersect);
-                float y = (h - _font.GetHeight(g)) / 2f;
+                float y = (h - font.GetHeight(g)) / 2f;
                 if (_outlineWidth > 0)
                 {
                     using var outline = new SolidBrush(_outlineColor);
                     for (int dx = -_outlineWidth; dx <= _outlineWidth; dx++)
                         for (int dy = -_outlineWidth; dy <= _outlineWidth; dy++)
                             if (dx != 0 || dy != 0)
-                                g.DrawString(_text, _font, outline, vis.X + _shift + dx, y + dy, StringFormat.GenericTypographic);
+                                g.DrawString(_text, font, outline, vis.X + _shift + dx, y + dy, StringFormat.GenericTypographic);
                 }
                 using (var brush = new SolidBrush(_textColor))
-                    g.DrawString(_text, _font, brush, vis.X + _shift, y, StringFormat.GenericTypographic);
+                    g.DrawString(_text, font, brush, vis.X + _shift, y, StringFormat.GenericTypographic);
                 g.Restore(state);
             }
             Push(w, h);

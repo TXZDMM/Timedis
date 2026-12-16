@@ -190,6 +190,11 @@ public class MainForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        // 旧配置可能把负坐标副屏位置与 ScreenIndex=0 一起保存：启动时按坐标反推所属屏幕，不影响设置页手动切换屏幕
+        if (_cfg.Position == PositionPreset.None
+            && _cfg.WindowX != AppConfig.WindowCoordUnset
+            && _cfg.WindowY != AppConfig.WindowCoordUnset)
+            SyncScreenIndex(new Point(_cfg.WindowX, _cfg.WindowY), Size);
         ApplyPosition(false);
         ApplyTopmost(_cfg.Topmost, save: false);
     }
@@ -613,9 +618,10 @@ public class MainForm : Form
         int x = _noticeFromLeft ? _baseLocation.X - _noticePanelWidth : _baseLocation.X;
         if (_cfg.NoticeMovesClock)
         {
+            // 时钟与面板作为一个整体在屏幕内平移；不能再把时钟按原坐标反推回去，否则面板会被窗口/屏幕裁切或压住时钟
             x = JsonMini.Clamp(x, workingArea.Left, Math.Max(workingArea.Left, workingArea.Right - totalWidth));
         }
-        _noticeClockOffset = _baseLocation.X - x;
+        _noticeClockOffset = _noticeFromLeft ? _noticePanelWidth : 0;
         Bounds = new Rectangle(new Point(x, _baseLocation.Y), new Size(totalWidth, _noticeBaseHeight));
         if (rule.PlaySound) System.Media.SystemSounds.Exclamation.Play();
         ConfigStore.Log((isTest ? "提醒测试" : "提醒触发") + "：" + rule.Text);
@@ -889,7 +895,7 @@ public class MainForm : Form
             bool secondRight = !firstRight;
             bool secondUp = !firstUp;
             int SpaceTo(bool right, bool up) => Math.Min(right ? roomRight : roomLeft, up ? roomUp : roomDown);
-            int desiredTileSize = Math.Max(28, JsonMini.Clamp(_cfg.MouseAvoidanceTileSize, 28, 140));
+            int desiredTileSize = JsonMini.Clamp(_cfg.MouseAvoidanceTileSize, AppConfig.TileSizeMin, AppConfig.TileSizeMax);
             int firstSpace = SpaceTo(firstRight, firstUp);
             int secondSpace = SpaceTo(secondRight, secondUp);
             bool useFirst = firstSpace >= desiredTileSize || firstSpace >= secondSpace;
@@ -1079,30 +1085,38 @@ public class MainForm : Form
             return;
         }
 
-        // 左右侧：时钟与年月日排在同一行，各自按自己的对齐方式定位，两个对齐选项都生效
+        // 左右侧：先各自按设定对齐；若独立对齐会重叠或颠倒顺序，则退回为一个整体按时钟对齐、日期紧邻时钟
         if (date.Length > 0)
         {
             SizeF timeSz = g.MeasureString(time, _font, PointF.Empty, StringFormat.GenericTypographic);
             SizeF dateSz = g.MeasureString(date, _dateFont, PointF.Empty, StringFormat.GenericTypographic);
             float blockWidth = timeSz.Width + DateHorizontalGap + dateSz.Width;
-            float startX = x;
-            if (clockAlign == TextAlignMode.Center) startX = x + Math.Max(0f, (areaWidth - blockWidth) / 2f);
-            else if (clockAlign == TextAlignMode.Right) startX = x + Math.Max(0f, areaWidth - blockWidth);
+            float timeX = AlignX(x, areaWidth, timeSz.Width, clockAlign);
+            float dateX = AlignX(x, areaWidth, dateSz.Width, dateAlign);
             float lineH = Math.Max(_font.GetHeight(), _dateFont.GetHeight());
             float y = bounds.Y + _pad + Math.Max(0f, (areaHeight - lineH) / 2f);
             float dateY = y + (_font.GetHeight() - _dateFont.GetHeight());
+            float blockX = AlignX(x, areaWidth, blockWidth, clockAlign);
 
             if (_cfg.DatePosition == DatePosition.Left)
             {
-                DrawTextLine(g, date, _dateFont, startX, dateSz.Width, TextAlignMode.Left, dateY);
-                float timeX = startX + dateSz.Width + DateHorizontalGap;
-                DrawTextLine(g, time, _font, timeX, Math.Max(1f, x + areaWidth - timeX), clockAlign, y);
+                if (dateX + dateSz.Width + DateHorizontalGap > timeX)
+                {
+                    dateX = blockX;
+                    timeX = blockX + dateSz.Width + DateHorizontalGap;
+                }
+                DrawTextLine(g, date, _dateFont, dateX, dateSz.Width, TextAlignMode.Left, dateY);
+                DrawTextLine(g, time, _font, timeX, timeSz.Width, TextAlignMode.Left, y);
             }
             else
             {
-                DrawTextLine(g, time, _font, startX, timeSz.Width, TextAlignMode.Left, y);
-                float dateX = startX + timeSz.Width + DateHorizontalGap;
-                DrawTextLine(g, date, _dateFont, dateX, Math.Max(1f, x + areaWidth - dateX), dateAlign, dateY);
+                if (timeX + timeSz.Width + DateHorizontalGap > dateX)
+                {
+                    timeX = blockX;
+                    dateX = blockX + timeSz.Width + DateHorizontalGap;
+                }
+                DrawTextLine(g, time, _font, timeX, timeSz.Width, TextAlignMode.Left, y);
+                DrawTextLine(g, date, _dateFont, dateX, dateSz.Width, TextAlignMode.Left, dateY);
             }
             return;
         }
@@ -1110,6 +1124,13 @@ public class MainForm : Form
         float singleH = _font.GetHeight();
         float singleY = bounds.Y + _pad + Math.Max(0f, (areaHeight - singleH) / 2f);
         DrawTextLine(g, FormatText(now), _font, x, areaWidth, clockAlign, singleY);
+    }
+
+    private static float AlignX(float x, float areaWidth, float contentWidth, TextAlignMode align)
+    {
+        if (align == TextAlignMode.Center) return x + Math.Max(0f, (areaWidth - contentWidth) / 2f);
+        if (align == TextAlignMode.Right) return x + Math.Max(0f, areaWidth - contentWidth);
+        return x;
     }
 
     /// <summary>绘制单行文字：在 [x, x+areaWidth] 内按对齐方式定位…</summary>
@@ -1373,8 +1394,8 @@ public class MainForm : Form
             case PositionPreset.BottomRight: x = wa.Right - Width - CornerMargin; y = wa.Bottom - Height - CornerMargin; break;
             default:
                 // 默认位置：屏幕右上偏内（1920×1080 上即 1600,80）
-                x = _cfg.WindowX >= 0 ? _cfg.WindowX : wa.Right - 320;
-                y = _cfg.WindowY >= 0 ? _cfg.WindowY : wa.Top + 80;
+                x = _cfg.WindowX != AppConfig.WindowCoordUnset ? _cfg.WindowX : wa.Right - 320;
+                y = _cfg.WindowY != AppConfig.WindowCoordUnset ? _cfg.WindowY : wa.Top + 80;
                 break;
         }
         if (_cfg.AllowOffscreenText)
@@ -1486,6 +1507,19 @@ public class MainForm : Form
             Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
     }
 
+    /// <summary>拖动/应用坐标后同步配置中的屏幕索引，避免后续工作区按旧屏计算</summary>
+    private void SyncScreenIndex(Point location, Size size)
+    {
+        var screens = Screen.AllScreens;
+        if (screens.Length == 0) return;
+        var center = new Point(location.X + size.Width / 2, location.Y + size.Height / 2);
+        var screen = Screen.FromPoint(center);
+        for (int i = 0; i < screens.Length; i++)
+        {
+            if (screens[i].DeviceName == screen.DeviceName) { _cfg.ScreenIndex = i; break; }
+        }
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
@@ -1496,6 +1530,9 @@ public class MainForm : Form
             _cfg.Position = PositionPreset.None;
             _cfg.WindowX = _avoidCanvasActive || _avoidCompact ? _baseLocation.X : Left;
             _cfg.WindowY = _avoidCanvasActive || _avoidCompact ? _baseLocation.Y : Top;
+            if (!(_avoidCanvasActive || _avoidCompact)) _baseLocation = new Point(_cfg.WindowX, _cfg.WindowY);
+            SyncScreenIndex(new Point(_cfg.WindowX, _cfg.WindowY),
+                _avoidCanvasActive || _avoidCompact ? new Size(_avoidBaseWidth, _avoidBaseHeight) : Size);
             ConfigStore.Save(_cfg);
             ConfigStore.Log("时钟位置改变：(" + _cfg.WindowX + "," + _cfg.WindowY + ")");
         }
@@ -1579,6 +1616,12 @@ public class MainForm : Form
         UpdateTrayText();
         UpdateTrayIcon();
         ConfigStore.Log("临时关闭：直到 " + _cfg.TemporaryDisabledUntil.ToString("yyyy-MM-dd HH:mm"));
+    }
+
+    /// <summary>恢复默认后立即解除临时关闭状态，不等下一轮看门狗</summary>
+    public void ApplyResetRuntimeState()
+    {
+        if (_pauseHidden && _cfg.TemporaryDisabledUntil <= DateTime.Now) RestoreFromPause();
     }
 
     private void RestoreFromPause()
@@ -1914,7 +1957,9 @@ public class MainForm : Form
         _cfg.Position = PositionPreset.None;
         _cfg.WindowX = x;
         _cfg.WindowY = y;
+        SyncScreenIndex(new Point(x, y), Size);
         ApplyPosition(true);
+        ConfigStore.Save(_cfg);
     }
 
     public void ApplyScreen(int index)
