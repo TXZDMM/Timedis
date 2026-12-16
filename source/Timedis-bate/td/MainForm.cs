@@ -956,7 +956,7 @@ public class MainForm : Form
             DisposeBannerWindow();
             // 上下拉出：窗口纵向扩展，面板贴在时钟上方或下方
             int contentW = Math.Max(1, baseW - _pad * 2 - _cfg.OutlineWidth * 2);
-            int maxPanelH = Math.Max(40, workingArea.Height - 16);
+            int maxPanelH = Math.Max(40, workingArea.Height - baseH - 16);
             int panelH;
             if (_cfg.WrapText)
             {
