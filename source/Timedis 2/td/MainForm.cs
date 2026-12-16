@@ -671,7 +671,16 @@ public class MainForm : Form
                 return;
 
             case Native.WM_ENDSESSION:
-                if (m.WParam != IntPtr.Zero) { _sessionEnding = true; _exiting = true; }
+                if (m.WParam != IntPtr.Zero)
+                {
+                    _sessionEnding = true;
+                    _exiting = true;
+                }
+                else
+                {
+                    // 关机/注销被取消：恢复防误关状态，避免后续 WM_CLOSE 被放行
+                    _sessionEnding = false;
+                }
                 break;
 
             case Native.WM_CLOSE:

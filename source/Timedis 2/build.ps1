@@ -30,13 +30,15 @@ foreach ($tf in $targets.Keys) {
 
     Get-ChildItem $stage -Filter *.pdb -ErrorAction SilentlyContinue | Remove-Item -Force
 
-    $name = "timedis-bate V${version}_net" + $tf.Substring(3)
+    $v = $tf -replace '^net', ''
+    $netVer = $v.Substring(0, 1) + "." + $v.Substring(1)
+    $name = "timedis-bate V${version}_net" + $netVer
     Copy-Item (Join-Path $stage "timedis2.exe") (Join-Path $OutDir ($name + ".exe")) -Force
     $cfg = @"
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <startup>
-    <supportedRuntime version="v4.0" sku=".NETFramework,Version=v$($tf.Substring(3))" />
+    <supportedRuntime version="v4.0" sku=".NETFramework,Version=v$netVer" />
   </startup>
 </configuration>
 "@
