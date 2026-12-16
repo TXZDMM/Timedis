@@ -16,9 +16,9 @@
     <Version>1.1.0</Version>
     <FileVersion>1.1.0.0</FileVersion>
     <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <Product>Timedis 2</Product>
+    <Product>Timedis-bate</Product>
     <Company>Timedis</Company>
-    <Description>教学场景轻量级桌面时钟（Timedis 2：层级/动效/命令扩展，防误关、命令行控制）</Description>
+    <Description>教学场景轻量级桌面时钟（Timedis-bate：层级/动效/命令扩展，防误关、命令行控制）</Description>
   </PropertyGroup>
 
   <ItemGroup>

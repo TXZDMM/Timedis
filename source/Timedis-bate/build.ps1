@@ -11,7 +11,6 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $root "dist" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $version = "1.1.0"
-$product = "Timedis 2"
 $targets = [ordered]@{
     "net40" = ".NET4.0"
     "net45" = ".NET4.5"

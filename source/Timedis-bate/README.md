@@ -1,6 +1,6 @@
-# Timedis 2
+# Timedis-bate
 
-Timedis 2 是 Timedis 的扩展版本（程序名 `timedis2.exe`，与 Timedis 1.0.4 互不干扰，可同机共存）。
+Timedis-bate 是 Timedis 的测试版本（发行前缀 `timedis-bate`）（程序名 `timedis2.exe`，与 Timedis 1.0.4 互不干扰，可同机共存）。
 Timedis 只保留 OLED 防烧屏微偏移；本目录实现全部扩展功能。
 
 ## 与 Timedis 的差异
