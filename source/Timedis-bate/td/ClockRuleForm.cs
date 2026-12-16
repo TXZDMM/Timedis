@@ -224,12 +224,12 @@ internal sealed class ClockRuleForm : Form
             UiTheme.Restyle(_bannerDir); UiTheme.Restyle(_bannerSpeed);
         };
         eRow3.Controls.Add(_bannerCk);
-        AddSpanLabel(eRow3, "方向：", 52);
+        AddSpanLabel(eRow3, "方向：", 48);
         _bannerDir.DropDownStyle = ComboBoxStyle.DropDownList;
-        _bannerDir.SetBounds(0, 0, 80, 26);
+        _bannerDir.SetBounds(0, 0, 76, 26);
         _bannerDir.Items.AddRange(new object[] { "从右向左", "从左向右" });
         eRow3.Controls.Add(_bannerDir);
-        AddSpanLabel(eRow3, "速度：", 96);
+        AddSpanLabel(eRow3, "速度：", 56);
         _bannerSpeed.SetBounds(0, 0, 50, 26);
         _bannerSpeed.Minimum = 16; _bannerSpeed.Maximum = 500; _bannerSpeed.Increment = 1;
         eRow3.Controls.Add(_bannerSpeed);
@@ -448,6 +448,8 @@ internal sealed class ClockRuleForm : Form
         _rule.CmdAfterNotice = _cmdCk.Checked;
         _rule.CmdText = _cmdText.Text.Trim();
         _rule.CmdAsAdmin = _cmdAdmin.Checked;
+        // 编辑“仅一次”规则即重新生效：清空旧触发记录，避免改完时间/日期后永远不再触发
+        if (_rule.RepeatMode == ClockRepeatMode.Once) _rule.LastTriggeredDate = DateTime.MinValue;
         return true;
     }
 }

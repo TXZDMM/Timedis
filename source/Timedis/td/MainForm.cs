@@ -249,7 +249,9 @@ public class MainForm : Form
     public void ApplyPixelShiftSettings()
     {
         int amp = JsonMini.Clamp(_cfg.PixelShiftAmplitude, 1, 2);
+        int interval = JsonMini.Clamp(_cfg.PixelShiftIntervalSeconds, 20, 300);
         _cfg.PixelShiftAmplitude = amp;
+        _cfg.PixelShiftIntervalSeconds = interval;
         if (!_cfg.PixelShiftEnabled)
         {
             _shiftX = 0; _shiftY = 0;
@@ -258,9 +260,9 @@ public class MainForm : Form
             RenderFrame();
             return;
         }
-        _pixelShiftTimer.Interval = JsonMini.Clamp(_cfg.PixelShiftIntervalSeconds, 20, 300) * 1000;
+        _pixelShiftTimer.Interval = interval * 1000;
         _pixelShiftTimer.Start();
-        ConfigStore.Log("防烧屏偏移：开启，幅度 ±" + amp + "px，周期 " + _cfg.PixelShiftIntervalSeconds + "s");
+        ConfigStore.Log("防烧屏偏移：开启，幅度 ±" + amp + "px，周期 " + interval + "s");
     }
 
     /// <summary>随机漂移 ±1~2px；拉出/收回、躲避折叠等动效期间暂停，动效结束后继续</summary>
@@ -521,36 +523,41 @@ public class MainForm : Form
                     ConfigStore.Log("校准源不可用（" + server + "）：" + ex.Message);
                 }
             }
-            if (IsDisposed || !IsHandleCreated) return;
-            BeginInvoke((Action)(() =>
+            try
             {
-                // 代际不一致说明期间切回了系统时间或换了校准源，这次结果作废
-                if (seq != _calibrationSeq) return;
-                _calibrationInProgress = false;
-                if (lastError == null)
+                if (IsDisposed || !IsHandleCreated) return;
+                BeginInvoke((Action)(() =>
                 {
-                    _clockOffset = offset;
-                    _calibrationStatus = "已校准 · 偏差 " + offset.TotalMilliseconds.ToString("0") + " ms · 源 " + usedServer;
-                    _calibrationTimer.Interval = CalibrationOkInterval;
-                    ConfigStore.Log("时间校准成功：" + usedServer + "，偏差 " + offset.TotalMilliseconds.ToString("0") + "ms");
-                    if (_cfg.TimeCalibration == TimeCalibrationMode.DefaultServer && Math.Abs(offset.TotalSeconds) > 1.0 && !_calibrationMismatchLogged)
+                    // 代际不一致说明期间切回了系统时间或换了校准源，这次结果作废
+                    if (seq != _calibrationSeq) return;
+                    _calibrationInProgress = false;
+                    if (lastError == null)
                     {
-                        ConfigStore.Log("本机时间与网络时间相差超过 1 秒，已按网络时间显示");
-                        _calibrationMismatchLogged = true;
+                        _clockOffset = offset;
+                        _calibrationStatus = "已校准 · 偏差 " + offset.TotalMilliseconds.ToString("0") + " ms · 源 " + usedServer;
+                        _calibrationTimer.Interval = CalibrationOkInterval;
+                        ConfigStore.Log("时间校准成功：" + usedServer + "，偏差 " + offset.TotalMilliseconds.ToString("0") + "ms");
+                        if (_cfg.TimeCalibration == TimeCalibrationMode.DefaultServer && Math.Abs(offset.TotalSeconds) > 1.0 && !_calibrationMismatchLogged)
+                        {
+                            ConfigStore.Log("本机时间与网络时间相差超过 1 秒，已按网络时间显示");
+                            _calibrationMismatchLogged = true;
+                        }
                     }
-                }
-                else
-                {
-                    _clockOffset = TimeSpan.Zero;
-                    string reason = lastError.Message.Length > 60 ? lastError.Message.Substring(0, 60) : lastError.Message;
-                    _calibrationStatus = "校准失败，改用系统时间：" + reason;
-                    _calibrationTimer.Interval = CalibrationRetryInterval;
-                    ConfigStore.Log("全部校准源均失败，改用系统时间：" + lastError.Message);
-                }
-                _forceRedraw = true;
-                RenderFrame();
-                SyncSettings();
-            }));
+                    else
+                    {
+                        _clockOffset = TimeSpan.Zero;
+                        string reason = lastError.Message.Length > 60 ? lastError.Message.Substring(0, 60) : lastError.Message;
+                        _calibrationStatus = "校准失败，改用系统时间：" + reason;
+                        _calibrationTimer.Interval = CalibrationRetryInterval;
+                        ConfigStore.Log("全部校准源均失败，改用系统时间：" + lastError.Message);
+                    }
+                    _forceRedraw = true;
+                    RenderFrame();
+                    SyncSettings();
+                }));
+            }
+            catch (InvalidOperationException) { /* 窗体在后台回调期间关闭或释放 */ }
+            catch (Exception ex) { ConfigStore.Log("时间校准回到界面失败：" + ex.Message); }
         });
     }
 
@@ -676,6 +683,7 @@ public class MainForm : Form
         _avoidUnfolding = false;
         _avoidProgress = 0f;
         Bounds = new Rectangle(_baseLocation, new Size(w, h));
+        if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
         _forceRedraw = true;
     }
 
@@ -822,6 +830,7 @@ public class MainForm : Form
                 _avoidCanvasActive = false;
                 _avoidCompact = false;
                 _avoidUnfolding = false;
+                if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
                 _forceRedraw = true;
                 RenderFrame();
             }
@@ -863,6 +872,7 @@ public class MainForm : Form
                 _avoidUnfolding = false;
                 _avoidProgress = 0f;
                 Bounds = new Rectangle(_baseLocation, new Size(_avoidBaseWidth, _avoidBaseHeight));
+                if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
                 _avoidRearmPending = true;
                 _forceRedraw = true;
                 RenderFrame();
@@ -1361,14 +1371,20 @@ public class MainForm : Form
             _resizeDeferred = true;
             return;
         }
+        // 鼠标躲避折叠/展开期间不改窗口尺寸，等还原后再按最新外观重算
+        if (_avoidCanvasActive || _avoidCompact || _avoidUnfolding)
+        {
+            _resizeDeferred = true;
+            return;
+        }
 
         if (w != Width || h != Height)
         {
             Size = new Size(w, h);
-            if (IsHandleCreated && _cfg.Position != PositionPreset.None) ApplyPosition(false);
             _forceRedraw = true;
         }
         _resizeDeferred = false;
+        if (IsHandleCreated) ApplyPosition(false);
     }
 
     private Rectangle WorkingArea()
@@ -1379,10 +1395,34 @@ public class MainForm : Form
         return screens[idx].WorkingArea;
     }
 
+    /// <summary>所有显示器工作区的并集，仅用于拖动时允许窗口跨屏移动</summary>
+    private Rectangle VirtualWorkingArea()
+    {
+        var screens = Screen.AllScreens;
+        if (screens.Length == 0) return WorkingArea();
+        int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
+        foreach (var s in screens)
+        {
+            var wa = s.WorkingArea;
+            left = Math.Min(left, wa.Left);
+            top = Math.Min(top, wa.Top);
+            right = Math.Max(right, wa.Right);
+            bottom = Math.Max(bottom, wa.Bottom);
+        }
+        return new Rectangle(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
+    }
+
     /// <summary>按四角预设或自定义坐标定位窗口，并防止越出可视区</summary>
     public void ApplyPosition(bool save)
     {
         if (!IsHandleCreated) return;
+        // 提醒/躲避动画期间位置先记入配置，等回到基准尺寸后再真正应用，避免打乱面板基准
+        if (_activeClockRule != null || _noticeClosing || _avoidCanvasActive || _avoidCompact || _avoidUnfolding)
+        {
+            _resizeDeferred = true;
+            if (save) ConfigStore.Save(_cfg);
+            return;
+        }
         Point oldPosition = Location;
         var wa = WorkingArea();
         int x, y;
@@ -1445,7 +1485,7 @@ public class MainForm : Form
         Point p = PointToScreen(e.Location);
         if (_avoidCompact)
         {
-            var waCompact = WorkingArea();
+            var waCompact = VirtualWorkingArea();
             int tileX = JsonMini.Clamp(p.X - _dragOffset.X, waCompact.Left, Math.Max(waCompact.Left, waCompact.Right - _avoidTileSize));
             int tileY = JsonMini.Clamp(p.Y - _dragOffset.Y, waCompact.Top, Math.Max(waCompact.Top, waCompact.Bottom - _avoidTileSize));
             int dx = tileX - _avoidTileScreenLocation.X;
@@ -1464,7 +1504,7 @@ public class MainForm : Form
         int canvasX = _avoidCanvasActive ? x - _avoidSourceX : x;
         int canvasY = _avoidCanvasActive ? y - _avoidSourceY : y;
 
-        var wa = WorkingArea();
+        var wa = VirtualWorkingArea();
         if (_avoidCanvasActive)
         {
             canvasX = JsonMini.Clamp(canvasX, wa.Left, Math.Max(wa.Left, wa.Right - Width));
@@ -1601,7 +1641,7 @@ public class MainForm : Form
         FinishNoticeImmediately();
         _pendingRules.Clear();
         // 折叠/画布状态会改窗口尺寸，先回到基准位置再隐藏
-        if (_avoidCompact || _avoidCanvasActive)
+        if (_avoidCompact || _avoidCanvasActive || _avoidUnfolding)
         {
             _avoidCompact = false;
             _avoidCanvasActive = false;
@@ -1609,9 +1649,11 @@ public class MainForm : Form
             _avoidRearmPending = false;
             if (_avoidBaseWidth > 0 && _avoidBaseHeight > 0)
                 Bounds = new Rectangle(_baseLocation, new Size(_avoidBaseWidth, _avoidBaseHeight));
+            if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
         }
         _pauseHidden = true;
         if (Visible) Hide();
+        _motionTimer.Stop();
         if (_resumeItem != null) _resumeItem.Enabled = true;
         UpdateTrayText();
         UpdateTrayIcon();
@@ -1638,6 +1680,7 @@ public class MainForm : Form
             EnsureTopmost();
             _forceRedraw = true;
             RenderFrame();
+            if (_cfg.MouseAvoidance) _motionTimer.Start();
             ConfigStore.Log("临时关闭结束：时钟恢复显示");
         }
         UpdateTrayText();
@@ -1730,7 +1773,7 @@ public class MainForm : Form
                         Visible = true,
                         ContextMenuStrip = _menu,
                     };
-                    ConfigStore.Log("托盘图标：已显示（鼠标穿透开启）");
+                    ConfigStore.Log("托盘图标：已显示（鼠标穿透或临时关闭）");
                 }
                 else
                 {
@@ -1870,6 +1913,7 @@ public class MainForm : Form
     public void ApplyTopmost(bool on, bool save = true)
     {
         _cfg.Topmost = on;
+        if (TopMost != on) TopMost = on;
         ConfigStore.Log("设置变更：始终置顶=" + on);
         if (IsHandleCreated)
         {

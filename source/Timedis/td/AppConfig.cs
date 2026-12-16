@@ -284,7 +284,7 @@ public static class ConfigStore
         }
     }
 
-    /// <summary>日志超过 512KB 时改名留档重新开始，避免整表读写丢记录</summary>
+    /// <summary>日志超过 256KB 时改名留档重新开始，避免整表读写丢记录</summary>
     private const long MaxLogBytes = 256 * 1024;
 
     public static void Log(string message)
@@ -322,16 +322,24 @@ public static class ConfigStore
         {
             c.WindowX = AppConfig.WindowCoordUnset; c.WindowY = AppConfig.WindowCoordUnset;
         }
+        if (float.IsNaN(c.FontSize) || float.IsInfinity(c.FontSize)) c.FontSize = 48f;
         c.FontSize = JsonMini.Clamp(c.FontSize, 12f, 288f);
         c.OutlineWidth = JsonMini.Clamp(c.OutlineWidth, 0, 12);
         c.Opacity = JsonMini.Clamp(c.Opacity, 10, 100);
         c.BgAlpha = JsonMini.Clamp(c.BgAlpha, 0, 100);
         c.WindowScalePercent = JsonMini.Clamp(c.WindowScalePercent, 50, 300);
-        c.WindowWidth = Math.Max(0, c.WindowWidth);
-        c.WindowHeight = Math.Max(0, c.WindowHeight);
+        c.WindowWidth = JsonMini.Clamp(c.WindowWidth, 0, 4000);
+        c.WindowHeight = JsonMini.Clamp(c.WindowHeight, 0, 4000);
+        if (c.WindowX != AppConfig.WindowCoordUnset) c.WindowX = JsonMini.Clamp(c.WindowX, -32000, 32000);
+        if (c.WindowY != AppConfig.WindowCoordUnset) c.WindowY = JsonMini.Clamp(c.WindowY, -32000, 32000);
+        c.PixelShiftAmplitude = JsonMini.Clamp(c.PixelShiftAmplitude, 1, 2);
+        c.PixelShiftIntervalSeconds = JsonMini.Clamp(c.PixelShiftIntervalSeconds, 20, 300);
         c.ClockRules ??= new List<ClockRule>();
+        c.ClockRules.RemoveAll(r => r == null);
         foreach (var rule in c.ClockRules)
         {
+            if (!Enum.IsDefined(typeof(ClockDayMode), rule.DayMode)) rule.DayMode = ClockDayMode.EveryDay;
+            if (!Enum.IsDefined(typeof(ClockRepeatMode), rule.RepeatMode)) rule.RepeatMode = ClockRepeatMode.Disabled;
             rule.TimeMinutes = JsonMini.Clamp(rule.TimeMinutes, 0, 1439);
             // 显示时长下限 1 秒：0 秒的提醒等于永不显示，旧配置一并纠正
             rule.DisplaySeconds = JsonMini.Clamp(rule.DisplaySeconds, 1, 3600);
@@ -346,6 +354,9 @@ public static class ConfigStore
             c.MouseAvoidance = false;
             Log("配置冲突：鼠标穿透与躲避不能同时开启，已关闭鼠标躲避");
         }
+        if (!Enum.IsDefined(typeof(PositionPreset), c.Position)) c.Position = PositionPreset.None;
+        if (!Enum.IsDefined(typeof(TextAlignMode), c.ClockTextAlign)) c.ClockTextAlign = TextAlignMode.Left;
+        if (!Enum.IsDefined(typeof(TextAlignMode), c.DateTextAlign)) c.DateTextAlign = TextAlignMode.Left;
         if (!Enum.IsDefined(typeof(TimeCalibrationMode), c.TimeCalibration)) c.TimeCalibration = TimeCalibrationMode.System;
         if (!Enum.IsDefined(typeof(DatePosition), c.DatePosition)) c.DatePosition = DatePosition.Right;
         if (c.ScreenIndex < 0) c.ScreenIndex = 0;

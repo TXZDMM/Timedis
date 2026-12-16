@@ -98,8 +98,10 @@ public class MainForm : Form
     private IntPtr _winEventHook;
     private readonly Native.WinEventProc _winEventProc;
     private Rectangle _layerSavedBounds = Rectangle.Empty;
+    private int _layerSavedScreenIndex;
     private bool _layerAvoided;
     private bool _layerRaised;
+    private bool _pendingLayerEval;
     private NoticeDirection _noticeDir = NoticeDirection.Side;
     private int _noticePanelHeight;
     private List<string> _noticeWrappedLines = new();
@@ -316,7 +318,9 @@ public class MainForm : Form
                 _winEventHook = IntPtr.Zero;
             }
             _reassertTimer.Stop();
-            EndFullscreenSession();
+            // 提醒播放期间不能直接恢复/移动窗口，等提醒结束后再结束全屏会话
+            if (_activeClockRule != null || _noticeClosing) _pendingLayerEval = true;
+            else EndFullscreenSession();
             return;
         }
         EvaluateLayering();
@@ -325,7 +329,6 @@ public class MainForm : Form
     /// <summary>设置页修改提醒动效后重新采样（不影响正在播放的提醒）</summary>
     public void ApplyNoticeSettings()
     {
-        if (_activeClockRule == null) _repeatNoticeAt = DateTime.MinValue;
         _forceRedraw = true;
         RenderFrame();
     }
@@ -342,6 +345,9 @@ public class MainForm : Form
     private void EvaluateLayering()
     {
         if (IsDisposed || _pauseHidden) return;
+        // 提醒播放中不改位置/可见性/屏幕索引；结束后再按最新前景窗口重新评估一次
+        if (_activeClockRule != null || _noticeClosing) { _pendingLayerEval = true; return; }
+        _pendingLayerEval = false;
         bool hasLayer = HasLayerOptions;
         bool boost = _cfg.LayerFullscreen || _cfg.LayerVideo || _cfg.LayerClassroom;
         if (!hasLayer && !_cfg.HideInFullscreen) { EndFullscreenSession(); return; }
@@ -366,10 +372,9 @@ public class MainForm : Form
                 return;
             }
             if (!_cfg.HideInFullscreen) { EndFullscreenSession(); return; }
-            // 提醒播放期间保持已有全屏会话，不在这里结束；提醒结束后按会话状态决定是否隐藏回去
-            if (_activeClockRule != null) return;
             if (IsClockVisible()) return;
             _layerSavedBounds = new Rectangle(Location, Size);
+            _layerSavedScreenIndex = _cfg.ScreenIndex;
             if (TryMoveToFreeScreen(fsRect) && IsClockVisible()) return;
             _layerFullscreenActive = true;
             _layerHidden = true;
@@ -391,12 +396,11 @@ public class MainForm : Form
             EndFullscreenSession();
         }
 
-        if (_activeClockRule != null) return;
-
         if (!_layerFullscreenActive)
         {
             _layerFullscreenActive = true;
             _layerSavedBounds = new Rectangle(Location, Size);
+            _layerSavedScreenIndex = _cfg.ScreenIndex;
             _reassertTimer.Start();
         }
 
@@ -473,7 +477,13 @@ public class MainForm : Form
                 if (!stillNeedHide)
                 {
                     if (_layerFullscreenActive) EndFullscreenSession();
-                    else { _layerHidden = false; Show(); ConfigStore.Log("全屏遮挡结束，恢复显示时钟"); }
+                    else
+                    {
+                        _layerHidden = false;
+                        Show();
+                        RestoreLayerState();
+                        ConfigStore.Log("全屏遮挡结束，恢复显示时钟");
+                    }
                 }
                 return;
             }
@@ -528,8 +538,9 @@ public class MainForm : Form
     {
         var screens = Screen.AllScreens;
         if (screens.Length <= 1) return false;
-        foreach (var sc in screens)
+        for (int i = 0; i < screens.Length; i++)
         {
+            var sc = screens[i];
             var b = sc.WorkingArea;
             if (b == Screen.FromHandle(Handle).WorkingArea) continue;
             Rectangle overlap = Rectangle.Intersect(b, fsRect);
@@ -545,6 +556,7 @@ public class MainForm : Form
             }
             Bounds = new Rectangle(new Point(x, y), Size);
             _baseLocation = new Point(x, y);
+            _cfg.ScreenIndex = i;
             _layerAvoided = true;
             ConfigStore.Log("全屏窗口遮挡，已移到另一台显示器");
             _forceRedraw = true;
@@ -558,6 +570,8 @@ public class MainForm : Form
     private void ReassertLayering()
     {
         if (!_layerFullscreenActive) { _reassertTimer.Stop(); return; }
+        // 提醒期间不要结束全屏会话或还原边界，否则会打断正在播放的提醒；结束后统一评估
+        if (_activeClockRule != null || _noticeClosing) { _pendingLayerEval = true; return; }
         Rectangle fsRect2;
         IntPtr fg = Native.GetForegroundWindow();
         if (fg == Handle || fg == IntPtr.Zero)
@@ -606,16 +620,17 @@ public class MainForm : Form
             default: x = wa.Right - Width - off; y = wa.Top + off; break;
         }
         Bounds = new Rectangle(new Point(x, y), Size);
+        _baseLocation = new Point(x, y);
         _layerAvoided = true;
     }
 
     private void RestoreLayerState()
     {
-        if (!_layerAvoided && !_layerRaised) return;
         if (_layerAvoided && !_layerSavedBounds.IsEmpty)
         {
             Bounds = _layerSavedBounds;
             _baseLocation = _layerSavedBounds.Location;
+            _cfg.ScreenIndex = _layerSavedScreenIndex;
             _forceRedraw = true;
             RenderFrame();
         }
@@ -633,7 +648,9 @@ public class MainForm : Form
     public void ApplyPixelShiftSettings()
     {
         int amp = JsonMini.Clamp(_cfg.PixelShiftAmplitude, 1, 2);
+        int interval = JsonMini.Clamp(_cfg.PixelShiftIntervalSeconds, 20, 300);
         _cfg.PixelShiftAmplitude = amp;
+        _cfg.PixelShiftIntervalSeconds = interval;
         if (!_cfg.PixelShiftEnabled)
         {
             _shiftX = 0; _shiftY = 0;
@@ -642,9 +659,9 @@ public class MainForm : Form
             RenderFrame();
             return;
         }
-        _pixelShiftTimer.Interval = JsonMini.Clamp(_cfg.PixelShiftIntervalSeconds, 20, 300) * 1000;
+        _pixelShiftTimer.Interval = interval * 1000;
         _pixelShiftTimer.Start();
-        ConfigStore.Log("防烧屏偏移：开启，幅度 ±" + amp + "px，周期 " + _cfg.PixelShiftIntervalSeconds + "s");
+        ConfigStore.Log("防烧屏偏移：开启，幅度 ±" + amp + "px，周期 " + interval + "s");
     }
 
     /// <summary>随机漂移 ±1~2px；拉出/收回、躲避折叠等动效期间暂停，动效结束后继续</summary>
@@ -690,6 +707,11 @@ public class MainForm : Form
         try { Microsoft.Win32.SystemEvents.PowerModeChanged -= _powerHandler; } catch { }
         try { Microsoft.Win32.SystemEvents.TimeChanged -= _timeChangedHandler; } catch { }
         try { _watchTimer.Stop(); } catch { }
+        try { _timer.Stop(); } catch { }
+        try { _motionTimer.Stop(); } catch { }
+        try { _calibrationTimer.Stop(); } catch { }
+        try { _pixelShiftTimer.Stop(); } catch { }
+        try { _reassertTimer.Stop(); } catch { }
         DisposeBannerWindow();
         if (_winEventHook != IntPtr.Zero) { Native.UnhookWinEvent(_winEventHook); _winEventHook = IntPtr.Zero; }
         if (_noticeFontOwned) { try { _noticeFont?.Dispose(); } catch { } }
@@ -907,36 +929,41 @@ public class MainForm : Form
                     ConfigStore.Log("校准源不可用（" + server + "）：" + ex.Message);
                 }
             }
-            if (IsDisposed || !IsHandleCreated) return;
-            BeginInvoke((Action)(() =>
+            try
             {
-                // 代际不一致说明期间切回了系统时间或换了校准源，这次结果作废
-                if (seq != _calibrationSeq) return;
-                _calibrationInProgress = false;
-                if (lastError == null)
+                if (IsDisposed || !IsHandleCreated) return;
+                BeginInvoke((Action)(() =>
                 {
-                    _clockOffset = offset;
-                    _calibrationStatus = "已校准 · 偏差 " + offset.TotalMilliseconds.ToString("0") + " ms · 源 " + usedServer;
-                    _calibrationTimer.Interval = CalibrationOkInterval;
-                    ConfigStore.Log("时间校准成功：" + usedServer + "，偏差 " + offset.TotalMilliseconds.ToString("0") + "ms");
-                    if (_cfg.TimeCalibration == TimeCalibrationMode.DefaultServer && Math.Abs(offset.TotalSeconds) > 1.0 && !_calibrationMismatchLogged)
+                    // 代际不一致说明期间切回了系统时间或换了校准源，这次结果作废
+                    if (seq != _calibrationSeq) return;
+                    _calibrationInProgress = false;
+                    if (lastError == null)
                     {
-                        ConfigStore.Log("本机时间与网络时间相差超过 1 秒，已按网络时间显示");
-                        _calibrationMismatchLogged = true;
+                        _clockOffset = offset;
+                        _calibrationStatus = "已校准 · 偏差 " + offset.TotalMilliseconds.ToString("0") + " ms · 源 " + usedServer;
+                        _calibrationTimer.Interval = CalibrationOkInterval;
+                        ConfigStore.Log("时间校准成功：" + usedServer + "，偏差 " + offset.TotalMilliseconds.ToString("0") + "ms");
+                        if (_cfg.TimeCalibration == TimeCalibrationMode.DefaultServer && Math.Abs(offset.TotalSeconds) > 1.0 && !_calibrationMismatchLogged)
+                        {
+                            ConfigStore.Log("本机时间与网络时间相差超过 1 秒，已按网络时间显示");
+                            _calibrationMismatchLogged = true;
+                        }
                     }
-                }
-                else
-                {
-                    _clockOffset = TimeSpan.Zero;
-                    string reason = lastError.Message.Length > 60 ? lastError.Message.Substring(0, 60) : lastError.Message;
-                    _calibrationStatus = "校准失败，改用系统时间：" + reason;
-                    _calibrationTimer.Interval = CalibrationRetryInterval;
-                    ConfigStore.Log("全部校准源均失败，改用系统时间：" + lastError.Message);
-                }
-                _forceRedraw = true;
-                RenderFrame();
-                SyncSettings();
-            }));
+                    else
+                    {
+                        _clockOffset = TimeSpan.Zero;
+                        string reason = lastError.Message.Length > 60 ? lastError.Message.Substring(0, 60) : lastError.Message;
+                        _calibrationStatus = "校准失败，改用系统时间：" + reason;
+                        _calibrationTimer.Interval = CalibrationRetryInterval;
+                        ConfigStore.Log("全部校准源均失败，改用系统时间：" + lastError.Message);
+                    }
+                    _forceRedraw = true;
+                    RenderFrame();
+                    SyncSettings();
+                }));
+            }
+            catch (InvalidOperationException) { /* 窗体在后台回调期间关闭或释放 */ }
+            catch (Exception ex) { ConfigStore.Log("时间校准回到界面失败：" + ex.Message); }
         });
     }
 
@@ -998,19 +1025,21 @@ public class MainForm : Form
         if (rule.BannerScroll)
         {
             // 横幅独立成层：横贯整个屏幕的一条文字带，时钟窗口的尺寸、位置、拖动全部不受影响
-            var screen = Screen.FromPoint(_baseLocation).Bounds;
+            var screenObj = Screen.FromPoint(new Point(_baseLocation.X + baseW / 2, _baseLocation.Y + baseH / 2));
+            var screen = screenObj.Bounds;
+            var bannerWa = screenObj.WorkingArea;
             int w = Math.Max(240, screen.Width);
             SetNoticeFont(FitNoticeFont(rule.Text, w - _pad * 2 - _cfg.OutlineWidth * 2));
             SizeF sz = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
             CacheSingleNoticeLine(rule.Text ?? "", sz);
             _bannerTextWidth = (int)Math.Ceiling(sz.Width);
             int bannerH = JsonMini.Clamp((int)Math.Ceiling(sz.Height) + 4 + _cfg.OutlineWidth * 2, 24,
-                                         Math.Max(24, workingArea.Height - 24));
+                                         Math.Max(24, bannerWa.Height - 24));
             _bannerBandHeight = bannerH;
             int clockY = _baseLocation.Y;
-            bool above = clockY - bannerH >= workingArea.Top;
+            bool above = clockY - bannerH >= bannerWa.Top;
             int bandTop = above ? clockY - bannerH : clockY + baseH;
-            bandTop = JsonMini.Clamp(bandTop, workingArea.Top, Math.Max(workingArea.Top, workingArea.Bottom - bannerH));
+            bandTop = JsonMini.Clamp(bandTop, bannerWa.Top, Math.Max(bannerWa.Top, bannerWa.Bottom - bannerH));
             _bannerBandAbove = above;
             _noticePanelWidth = w;
             _noticePanelHeight = bannerH;
@@ -1158,8 +1187,14 @@ public class MainForm : Form
         if (_hiddenForNotice)
         {
             _hiddenForNotice = false;
-            // 仍在独占全屏里：提醒结束后重新隐藏，避免又挡住播放/游戏画面
-            if (_layerFullscreenActive && _cfg.HideInFullscreen) { _layerHidden = true; Hide(); }
+            if (_layerFullscreenActive && _cfg.HideInFullscreen)
+            {
+                // 仍在独占全屏里：提醒结束后重新隐藏；若播放期间全屏已退出，交给结束后的评估恢复
+                IntPtr fg = Native.GetForegroundWindow();
+                bool stillFullscreen = fg != IntPtr.Zero && fg != Handle && Beta.IsFullscreen(fg, out _);
+                if (stillFullscreen) { _layerHidden = true; Hide(); }
+                else _pendingLayerEval = true;
+            }
         }
         if (_pauseTestVisible)
         {
@@ -1179,7 +1214,7 @@ public class MainForm : Form
             if (_lastRule.CmdAfterNotice)
                 Beta.RunCommand(_lastRule.CmdText, _lastRule.CmdAsAdmin, isTest);
             // 循环拉出收回：按设定间隔再次播放同一条提醒
-            if (_lastRule.RepeatNotice)
+            if (_lastRule.RepeatNotice && (isTest || _lastRule.RepeatMode != ClockRepeatMode.Disabled))
             {
                 bool allow = !isTest || _testRepeatLeft > 0;
                 if (allow)
@@ -1201,6 +1236,13 @@ public class MainForm : Form
         else if (isTest)
         {
             ConfigStore.Log("测试结束：未设置「提醒后执行命令」和「循环拉出」");
+        }
+        // 提醒期间发生的前景变化/层级选项变更延后到这里重新评估
+        if (_pendingLayerEval && IsHandleCreated && !IsDisposed)
+        {
+            _pendingLayerEval = false;
+            try { BeginInvoke((Action)EvaluateLayering); }
+            catch { _pendingLayerEval = true; }
         }
     }
 
@@ -1224,6 +1266,7 @@ public class MainForm : Form
         _avoidUnfolding = false;
         _avoidProgress = 0f;
         Bounds = new Rectangle(_baseLocation, new Size(w, h));
+        if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
         _forceRedraw = true;
     }
 
@@ -1468,7 +1511,8 @@ public class MainForm : Form
     {
         if (_activeClockRule != null)
         {
-            float step = NoticeProgressStep();
+            // 收回动画固定步长，不能沿用逐字播放的超长总时长，否则提醒会长时间卡在展开状态
+            float step = _noticeClosing ? 0.045f : NoticeProgressStep();
             if (_noticeClosing)
             {
                 _noticeProgress = Math.Max(0f, _noticeProgress - step);
@@ -1495,6 +1539,7 @@ public class MainForm : Form
                 _avoidCanvasActive = false;
                 _avoidCompact = false;
                 _avoidUnfolding = false;
+                if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
                 _forceRedraw = true;
                 RenderFrame();
             }
@@ -1540,13 +1585,25 @@ public class MainForm : Form
             _repeatNoticeAt = DateTime.MinValue;
             return;
         }
-        if (_lastRule == null || !_lastRule.RepeatNotice || _activeClockRule != null) return;
-        if (_repeatNoticeAt == DateTime.MinValue || DateTime.Now < _repeatNoticeAt) return;
-        // 规则被删掉或改成不循环后，不再自动重播
+        if (_lastRule == null || _activeClockRule != null) return;
+        if (!_lastRule.RepeatNotice)
+        {
+            _repeatNoticeAt = DateTime.MinValue;
+            return;
+        }
+        if (_repeatNoticeAt == DateTime.MinValue) return;
+        if (DateTime.Now < _repeatNoticeAt) return;
+        // 规则被删掉、改成不循环或被禁用后，不再自动重播
         if (!_cfg.ClockRules.Contains(_lastRule))
         {
             _repeatNoticeAt = DateTime.MinValue;
             ConfigStore.Log("提醒已删除，停止重复播放");
+            return;
+        }
+        if (!_repeatIsTest && _lastRule.RepeatMode == ClockRepeatMode.Disabled)
+        {
+            _repeatNoticeAt = DateTime.MinValue;
+            ConfigStore.Log("提醒已禁用，停止重复播放");
             return;
         }
         _repeatNoticeAt = DateTime.MinValue;
@@ -1555,7 +1612,7 @@ public class MainForm : Form
 
     private void UpdateMouseAvoidance()
     {
-        if (_pauseHidden) return;
+        if (_pauseHidden || _layerHidden || !Visible) return;
         if (_activeClockRule != null || !Native.GetCursorPos(out var cursor)) return;
         var point = new Point(cursor.X, cursor.Y);
 
@@ -1576,6 +1633,7 @@ public class MainForm : Form
                 _avoidUnfolding = false;
                 _avoidProgress = 0f;
                 Bounds = new Rectangle(_baseLocation, new Size(_avoidBaseWidth, _avoidBaseHeight));
+                if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
                 _avoidRearmPending = true;
                 _forceRedraw = true;
                 RenderFrame(); // 还原后必须立即重绘，否则分层表面停留在折叠方块
@@ -2146,14 +2204,20 @@ public class MainForm : Form
             _resizeDeferred = true;
             return;
         }
+        // 鼠标躲避折叠/展开期间不改窗口尺寸，等还原后再按最新外观重算
+        if (_avoidCanvasActive || _avoidCompact || _avoidUnfolding)
+        {
+            _resizeDeferred = true;
+            return;
+        }
 
         if (w != Width || h != Height)
         {
             Size = new Size(w, h);
-            if (IsHandleCreated && _cfg.Position != PositionPreset.None) ApplyPosition(false);
             _forceRedraw = true;
         }
         _resizeDeferred = false;
+        if (IsHandleCreated) ApplyPosition(false);
     }
 
     private Rectangle WorkingArea()
@@ -2164,10 +2228,34 @@ public class MainForm : Form
         return screens[idx].WorkingArea;
     }
 
+    /// <summary>所有显示器工作区的并集，仅用于拖动时允许窗口跨屏移动</summary>
+    private Rectangle VirtualWorkingArea()
+    {
+        var screens = Screen.AllScreens;
+        if (screens.Length == 0) return WorkingArea();
+        int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
+        foreach (var s in screens)
+        {
+            var wa = s.WorkingArea;
+            left = Math.Min(left, wa.Left);
+            top = Math.Min(top, wa.Top);
+            right = Math.Max(right, wa.Right);
+            bottom = Math.Max(bottom, wa.Bottom);
+        }
+        return new Rectangle(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
+    }
+
     /// <summary>按四角预设或自定义坐标定位窗口，并防止越出可视区</summary>
     public void ApplyPosition(bool save)
     {
         if (!IsHandleCreated) return;
+        // 提醒/躲避动画期间位置先记入配置，等回到基准尺寸后再真正应用，避免打乱面板基准
+        if (_activeClockRule != null || _noticeClosing || _avoidCanvasActive || _avoidCompact || _avoidUnfolding)
+        {
+            _resizeDeferred = true;
+            if (save) ConfigStore.Save(_cfg);
+            return;
+        }
         Point oldPosition = Location;
         var wa = WorkingArea();
         int x, y;
@@ -2230,7 +2318,7 @@ public class MainForm : Form
         Point p = PointToScreen(e.Location);
         if (_avoidCompact)
         {
-            var waCompact = WorkingArea();
+            var waCompact = VirtualWorkingArea();
             int tileX = JsonMini.Clamp(p.X - _dragOffset.X, waCompact.Left, Math.Max(waCompact.Left, waCompact.Right - _avoidTileSize));
             int tileY = JsonMini.Clamp(p.Y - _dragOffset.Y, waCompact.Top, Math.Max(waCompact.Top, waCompact.Bottom - _avoidTileSize));
             int dx = tileX - _avoidTileScreenLocation.X;
@@ -2249,7 +2337,7 @@ public class MainForm : Form
         int canvasX = _avoidCanvasActive ? x - _avoidSourceX : x;
         int canvasY = _avoidCanvasActive ? y - _avoidSourceY : y;
 
-        var wa = WorkingArea();
+        var wa = VirtualWorkingArea();
         if (_avoidCanvasActive)
         {
             canvasX = JsonMini.Clamp(canvasX, wa.Left, Math.Max(wa.Left, wa.Right - Width));
@@ -2294,12 +2382,23 @@ public class MainForm : Form
                 Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
             if (_activeClockRule?.BannerScroll == true && _bannerWindow != null)
             {
-                // 带始终贴着时钟的上沿或下沿，时钟移动时跟着走
+                // 带始终贴着时钟的上沿或下沿，时钟移动时跟着走；跨屏时同步整条横幅
+                _baseLocation = new Point(x, y);
                 int bandH = _bannerBandHeight > 0 ? _bannerBandHeight : _bannerWindow.Height;
-                int bandTop = _bannerBandAbove ? y - bandH : y + Height;
-                bandTop = JsonMini.Clamp(bandTop, wa.Top, Math.Max(wa.Top, wa.Bottom - bandH));
-                _bannerBandRect = new Rectangle(_bannerBandRect.X, bandTop, _bannerBandRect.Width, bandH);
-                _bannerWindow.MoveBand(_bannerBandRect);
+                var screenObj = Screen.FromPoint(new Point(x + Width / 2, y + Height / 2));
+                var screenRect = screenObj.Bounds;
+                if (_bannerBandRect.X != screenRect.Left || _bannerBandRect.Width != screenRect.Width)
+                {
+                    RefreshActiveBannerStyle();
+                }
+                else
+                {
+                    var screenWa = screenObj.WorkingArea;
+                    int bandTop = _bannerBandAbove ? y - bandH : y + Height;
+                    bandTop = JsonMini.Clamp(bandTop, screenWa.Top, Math.Max(screenWa.Top, screenWa.Bottom - bandH));
+                    _bannerBandRect = new Rectangle(screenRect.Left, bandTop, screenRect.Width, bandH);
+                    _bannerWindow.MoveBand(_bannerBandRect);
+                }
             }
         }
     }
@@ -2372,7 +2471,6 @@ public class MainForm : Form
             if (_pierceItem != null) _pierceItem.Checked = _cfg.MousePierce;
             if (_avoidItem != null) _avoidItem.Checked = _cfg.MouseAvoidance;
             if (_resumeItem != null) _resumeItem.Enabled = _pauseHidden;
-        if (_resumeItem != null) _resumeItem.Enabled = _pauseHidden;
         };
         _pierceItem = CheckItem("鼠标穿透", _cfg.MousePierce, () => ApplyPierce(!_cfg.MousePierce));
         _avoidItem = CheckItem("鼠标躲避", _cfg.MouseAvoidance, () => ApplyMouseAvoidance(!_cfg.MouseAvoidance));
@@ -2425,7 +2523,7 @@ public class MainForm : Form
         _pendingRules.Clear();
         _repeatNoticeAt = DateTime.MinValue;
         // 折叠/画布状态会改窗口尺寸，先回到基准位置再隐藏
-        if (_avoidCompact || _avoidCanvasActive)
+        if (_avoidCompact || _avoidCanvasActive || _avoidUnfolding)
         {
             _avoidCompact = false;
             _avoidCanvasActive = false;
@@ -2433,10 +2531,12 @@ public class MainForm : Form
             _avoidRearmPending = false;
             if (_avoidBaseWidth > 0 && _avoidBaseHeight > 0)
                 Bounds = new Rectangle(_baseLocation, new Size(_avoidBaseWidth, _avoidBaseHeight));
+            if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
         }
         _pauseHidden = true;
         if (Visible) Hide();
         EndFullscreenSession();
+        _motionTimer.Stop();
         if (_resumeItem != null) _resumeItem.Enabled = true;
         UpdateTrayText();
         UpdateTrayIcon();
@@ -2467,6 +2567,7 @@ public class MainForm : Form
             RenderFrame();
             if (_layerHidden) ConfigStore.Log("临时关闭结束，但当前仍在全屏遮挡，继续隐藏");
             else ConfigStore.Log("临时关闭结束：时钟恢复显示");
+            if (_cfg.MouseAvoidance) _motionTimer.Start();
         }
         UpdateTrayText();
         UpdateTrayIcon();
@@ -2558,7 +2659,7 @@ public class MainForm : Form
                         Visible = true,
                         ContextMenuStrip = _menu,
                     };
-                    ConfigStore.Log("托盘图标：已显示（鼠标穿透开启）");
+                    ConfigStore.Log("托盘图标：已显示（鼠标穿透或临时关闭）");
                 }
                 else
                 {
@@ -2637,8 +2738,11 @@ public class MainForm : Form
     {
         if (_activeClockRule?.BannerScroll != true || _bannerWindow == null || _bannerWindow.IsDisposed) return;
         var rule = _activeClockRule;
-        var screen = Screen.FromPoint(_baseLocation).Bounds;
-        var workingArea = WorkingArea();
+        var screenObj = Screen.FromPoint(new Point(
+            _baseLocation.X + Math.Max(1, _noticeBaseWidth) / 2,
+            _baseLocation.Y + Math.Max(1, _noticeBaseHeight) / 2));
+        var screen = screenObj.Bounds;
+        var workingArea = screenObj.WorkingArea;
         int w = Math.Max(240, screen.Width);
         SetNoticeFont(FitNoticeFont(rule.Text, w - _pad * 2 - _cfg.OutlineWidth * 2));
         SizeF sz = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);

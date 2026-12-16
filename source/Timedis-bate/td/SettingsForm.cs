@@ -422,7 +422,11 @@ public class SettingsForm : Form
     {
         if (_clockGrid == null) return;
         int selected = _clockGrid.CurrentRow?.Index ?? 0;
-        int firstRow = _clockGrid.Rows.Count > 0 ? _clockGrid.FirstDisplayedScrollingRowIndex : 0;
+        int firstRow = 0;
+        if (_clockGrid.Rows.Count > 0 && _clockGrid.IsHandleCreated && _clockGrid.DisplayedRowCount(false) > 0)
+        {
+            try { firstRow = _clockGrid.FirstDisplayedScrollingRowIndex; } catch { firstRow = 0; }
+        }
         _gridUpdating = true;
         try
         {
@@ -452,13 +456,14 @@ public class SettingsForm : Form
         // 保留用户当前选中行与滚动位置，不再每次重置到第一行
         if (_clockGrid.Rows.Count > 0 && _clockGrid.IsHandleCreated && _clockGrid.ClientSize.Height > 0)
         {
-            int index = Math.Min(Math.Max(selected, 0), _clockGrid.Rows.Count - 1);
-            _clockGrid.CurrentCell = _clockGrid.Rows[index].Cells["Text"];
-            if (firstRow >= 0)
+            try
             {
-                try { _clockGrid.FirstDisplayedScrollingRowIndex = Math.Min(firstRow, _clockGrid.Rows.Count - 1); }
-                catch (InvalidOperationException) { /* 布局期滚动位置暂不回填，显示后再由后续刷新处理 */ }
+                int index = Math.Min(Math.Max(selected, 0), _clockGrid.Rows.Count - 1);
+                _clockGrid.CurrentCell = _clockGrid.Rows[index].Cells["Text"];
+                if (firstRow >= 0)
+                    _clockGrid.FirstDisplayedScrollingRowIndex = Math.Min(firstRow, _clockGrid.Rows.Count - 1);
             }
+            catch (InvalidOperationException) { /* 布局期/最小化时滚动位置暂不回填，显示后由后续刷新处理 */ }
         }
     }
 
@@ -503,7 +508,7 @@ public class SettingsForm : Form
 
         // 行：文字颜色 / 描边
         var row3 = NewRow(typography, RowH);
-        AddLabel(row3, "文字颜色：", 96);
+        AddLabel(row3, "文字颜色：", 76);
         _textColorBtn = AddColorBtn(row3, 62);
         _textColorBtn.Text = "选择";
         _textColorBtn.Click += (s, e) => PickColor(c =>
@@ -512,12 +517,17 @@ public class SettingsForm : Form
             _textColorBtn.BackColor = c;
             _main.ApplyAppearance();
         }, _cfg.TextColor);
-        AddLabel(row3, "描边宽度：", 86);
+        AddLabel(row3, "描边宽度：", 78);
         _outlineNum = AddNum(row3, 55, 0, 12, 1);
         _outlineNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.OutlineWidth = (int)_outlineNum.Value; _main.ApplyAppearance(); } };
-        AddLabel(row3, "描边色：", 64);
+        AddLabel(row3, "描边色：", 56);
         _outlineColorBtn = AddColorBtn(row3, 52);
-        _outlineColorBtn.Click += (s, e) => PickColor(c => { _cfg.OutlineColorArgb = c.ToArgb(); _main.ApplyAppearance(); }, _cfg.OutlineColor);
+        _outlineColorBtn.Click += (s, e) => PickColor(c =>
+        {
+            _cfg.OutlineColorArgb = c.ToArgb();
+            _outlineColorBtn.BackColor = c;
+            _main.ApplyAppearance();
+        }, _cfg.OutlineColor);
 
         // 行：界面主题
         var row4 = NewRow(typography, RowH);
@@ -559,30 +569,31 @@ public class SettingsForm : Form
         _bgColorBtn.Click += (s, e) => PickColor(c =>
         {
             _cfg.BgColorArgb = (c.ToArgb() & 0xFFFFFF) | unchecked((int)0xFF000000);
+            _bgColorBtn.BackColor = Color.FromArgb((_cfg.BgColorArgb & 0xFFFFFF) | unchecked((int)0xFF000000));
             _main.ApplyAppearance();
         }, Color.FromArgb((_cfg.BgColorArgb & 0xFFFFFF) | unchecked((int)0xFF000000)));
-        AddLabel(sRow1, "填充不透明度：", 110);
+        AddLabel(sRow1, "填充不透明度：", 96);
         _bgAlphaBar = AddTrack(sRow1, 150, 0, 100);
         _bgAlphaBar.ValueChanged += (s, e) => { if (!_loading) { _cfg.BgAlpha = _bgAlphaBar.Value; _bgAlphaLbl.Text = _bgAlphaBar.Value + "%"; _main.ApplyAppearance(); } };
         _bgAlphaLbl = AddSpanLabel(sRow1, "0%", 46);
 
         // 行：窗口透明度
         var sRow2 = NewRow(surface, RowTrack);
-        AddLabel(sRow2, "窗口透明度：", 100);
+        AddLabel(sRow2, "窗口透明度：", 84);
         _opacityBar = AddTrack(sRow2, 250, 10, 100);
         _opacityBar.ValueChanged += (s, e) => { if (!_loading) { _cfg.Opacity = _opacityBar.Value; _opacityLbl.Text = _opacityBar.Value + "%"; _main.ApplyOpacity(_opacityBar.Value); } };
         _opacityLbl = AddSpanLabel(sRow2, "100%", 46);
 
         // 行：窗口缩放
         var sRow3 = NewRow(surface, RowTrack);
-        AddLabel(sRow3, "窗口缩放：", 100);
+        AddLabel(sRow3, "窗口缩放：", 76);
         _scaleBar = AddTrack(sRow3, 250, 50, 300);
         _scaleBar.ValueChanged += (s, e) => { if (!_loading) { _cfg.WindowScalePercent = _scaleBar.Value; _scaleLbl.Text = _scaleBar.Value + "%"; _main.ApplyAppearance(); } };
         _scaleLbl = AddSpanLabel(sRow3, "100%", 46);
 
         // 行：窗口尺寸
         var sRow4 = NewRow(surface, RowH);
-        AddLabel(sRow4, "窗口尺寸：", 104);
+        AddLabel(sRow4, "窗口尺寸：", 76);
         _widthNum = AddNum(sRow4, 72, 0, 4000, 1);
         _widthNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.WindowWidth = (int)_widthNum.Value; _main.ApplyAppearance(); } };
         AddSpanLabel(sRow4, "高：", 34);
@@ -755,7 +766,7 @@ public class SettingsForm : Form
         AddLabel(iRow3, "优先角落：", 92);
         _betaCornerCombo = AddCombo(iRow3, 90);
         _betaCornerCombo.Items.AddRange(new object[] { "右上", "左上", "右下", "左下" });
-        _betaCornerCombo.SelectedIndex = (int)_cfg.AvoidCornerMode;
+        _betaCornerCombo.SelectedIndex = JsonMini.Clamp((int)_cfg.AvoidCornerMode, 0, Math.Max(0, _betaCornerCombo.Items.Count - 1));
         _betaCornerCombo.SelectedIndexChanged += (s, e) => { if (!_loading) { _cfg.AvoidCornerMode = (AvoidCorner)_betaCornerCombo.SelectedIndex; ConfigStore.Save(_cfg); } };
         AddSpanLabel(iRow3, "偏移：", 56);
         _betaAvoidOffsetNum = AddNum(iRow3, 58, 0, 240, 1);
@@ -845,10 +856,10 @@ public class SettingsForm : Form
             ConfigStore.Log("设置变更：显示年月日=" + _cfg.ShowDate);
             _main.ApplyDisplayOptions();
         };
-        _dateOptionsPanel = new Panel { Visible = false, Size = new Size(400, 28), Margin = new Padding(0) };
+        _dateOptionsPanel = new Panel { Visible = false, Size = new Size(360, 28), Margin = new Padding(0) };
         var dateInner = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
         AddSpanLabel(dateInner, "位置：", 48);
-        var datePosCombo = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100, Margin = new Padding(0, 0, 8, 0) };
+        var datePosCombo = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 96, Margin = new Padding(0, 0, 8, 0) };
         datePosCombo.Items.AddRange(new object[] { "左侧", "右侧", "上侧", "下侧" });
         datePosCombo.SelectedIndexChanged += (s, e) => { if (!_loading) { _cfg.DatePosition = (DatePosition)datePosCombo.SelectedIndex; ConfigStore.Save(_cfg); _main.ApplyDisplayOptions(); } };
         dateInner.Controls.Add(datePosCombo);
@@ -1274,7 +1285,7 @@ public class SettingsForm : Form
         _betaVideoCk.Checked = _cfg.LayerVideo;
         _betaClassCk.Checked = _cfg.LayerClassroom;
         _betaAdaptiveCk.Checked = _cfg.AdaptiveWindowState;
-        _betaCornerCombo.SelectedIndex = (int)_cfg.AvoidCornerMode;
+        _betaCornerCombo.SelectedIndex = JsonMini.Clamp((int)_cfg.AvoidCornerMode, 0, Math.Max(0, _betaCornerCombo.Items.Count - 1));
         _betaAvoidOffsetNum.Value = JsonMini.Clamp(_cfg.AvoidOffset, 0, 240);
         _betaHideCk.Checked = _cfg.HideInFullscreen;
         _betaWrapCk.Checked = _cfg.WrapText;

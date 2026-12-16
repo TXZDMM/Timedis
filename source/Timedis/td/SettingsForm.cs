@@ -484,7 +484,12 @@ public class SettingsForm : Form
         _outlineNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.OutlineWidth = (int)_outlineNum.Value; _main.ApplyAppearance(); } };
         AddLabel(typography, "描边色：", x + 296, y + 4);
         _outlineColorBtn = AddColorBtn(typography, x + 354, y, 52);
-        _outlineColorBtn.Click += (s, e) => PickColor(c => { _cfg.OutlineColorArgb = c.ToArgb(); _main.ApplyAppearance(); }, _cfg.OutlineColor);
+        _outlineColorBtn.Click += (s, e) => PickColor(c =>
+        {
+            _cfg.OutlineColorArgb = c.ToArgb();
+            _outlineColorBtn.BackColor = c;
+            _main.ApplyAppearance();
+        }, _cfg.OutlineColor);
         typography.Height = y + RowH + 4;
 
         x = 16;
@@ -494,6 +499,7 @@ public class SettingsForm : Form
         _bgColorBtn.Click += (s, e) => PickColor(c =>
         {
             _cfg.BgColorArgb = (c.ToArgb() & 0xFFFFFF) | unchecked((int)0xFF000000);
+            _bgColorBtn.BackColor = Color.FromArgb((_cfg.BgColorArgb & 0xFFFFFF) | unchecked((int)0xFF000000));
             _main.ApplyAppearance();
         }, Color.FromArgb((_cfg.BgColorArgb & 0xFFFFFF) | unchecked((int)0xFF000000)));
         AddLabel(surface, "填充不透明度：", x + 126, y + 4);
