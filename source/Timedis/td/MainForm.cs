@@ -125,7 +125,7 @@ public class MainForm : Form
                 UpdateTickInterval();
                 ConfigStore.Log("刷新延迟 " + (int)(now - prev).TotalSeconds + " 秒，已重新刷新");
             }
-            CheckClockRules(); RenderFrame(); EnsureTopmost(); AlignTickToBoundary();
+            CheckClockRules(); RenderFrame(); AlignTickToBoundary();
         };
         // 30fps 足够顺滑，CPU/GPU 占用比 60fps 明显更低
         _motionTimer = new System.Windows.Forms.Timer { Interval = 33 };
@@ -205,7 +205,7 @@ public class MainForm : Form
         EnsureLayered();
         RenderFrame();
         UpdatePierceStyle();
-        if (_cfg.MouseAvoidance) _motionTimer.Start();
+        UpdateMotionTimer();
         if (_cfg.TemporaryDisabledUntil > DateTime.Now) StartPauseHide();
         UpdateTrayIcon();
         UpdateTrayText();
@@ -634,7 +634,7 @@ public class MainForm : Form
         ConfigStore.Log((isTest ? "提醒测试" : "提醒触发") + "：" + rule.Text);
         _forceRedraw = true;
         _timer.Interval = 250;
-        _motionTimer.Start();
+        UpdateMotionTimer();
         RenderFrame();
     }
 
@@ -654,7 +654,7 @@ public class MainForm : Form
             _forceRedraw = true;
             RenderFrame();
         }
-        if (!_avoidCanvasActive && !_avoidCompact && !_cfg.MouseAvoidance) _motionTimer.Stop();
+        UpdateMotionTimer();
         UpdateTickInterval();
         if (_pauseTestVisible)
         {
@@ -669,7 +669,7 @@ public class MainForm : Form
         if (_activeClockRule == null || _noticeClosing) return;
         _noticeClosing = true;
         _timer.Interval = 250;
-        _motionTimer.Start();
+        UpdateMotionTimer();
     }
 
     /// <summary>提醒期间窗口若正处于躲避折叠，先还原成完整时钟再计算面板基准</summary>
@@ -846,7 +846,29 @@ public class MainForm : Form
         {
             RenderFrame();
         }
-        if (_activeClockRule == null && !_avoidCanvasActive && !_avoidCompact && !_cfg.MouseAvoidance) _motionTimer.Stop();
+        UpdateMotionTimer();
+    }
+
+    /// <summary>只有提醒动画期间才需要 30fps；仅开启鼠标躲避待机时用 200ms 低频探测光标，否则直接停表</summary>
+    private void UpdateMotionTimer()
+    {
+        bool animating = _noticeClosing || _avoidCanvasActive
+            || (_activeClockRule != null && _noticeProgress < 1f);
+        if (animating)
+        {
+            if (_motionTimer.Interval != 33) _motionTimer.Interval = 33;
+            if (!_motionTimer.Enabled) _motionTimer.Start();
+            return;
+        }
+        // 关闭躲避时若仍处于折叠态，需要保留几拍定时器把完整时钟还原出来
+        bool idleAvoid = !_pauseHidden && (_cfg.MouseAvoidance || _avoidCompact);
+        if (idleAvoid)
+        {
+            if (_motionTimer.Interval != 200) _motionTimer.Interval = 200;
+            if (!_motionTimer.Enabled) _motionTimer.Start();
+            return;
+        }
+        if (_motionTimer.Enabled) _motionTimer.Stop();
     }
 
     private void UpdateMouseAvoidance()
@@ -942,6 +964,7 @@ public class MainForm : Form
         _avoidUnfolding = true;
         _avoidProgress = 1f;
         _forceRedraw = true;
+        UpdateMotionTimer();
     }
 
     private void RenderFrame()
@@ -1239,7 +1262,7 @@ public class MainForm : Form
         g.DrawLine(crossPen, junctionX, junctionY - 5, junctionX, junctionY + 5);
     }
 
-    /// <summary>2 秒一次的状态自愈：顶层样式被别的程序挤掉时补回，不参与绘制</summary>
+    /// <summary>5 秒一次的状态自愈：顶层样式被别的程序挤掉时补回，不参与绘制</summary>
     private void ClockWatchdog()
     {
         try
@@ -1680,7 +1703,7 @@ public class MainForm : Form
             EnsureTopmost();
             _forceRedraw = true;
             RenderFrame();
-            if (_cfg.MouseAvoidance) _motionTimer.Start();
+            UpdateMotionTimer();
             ConfigStore.Log("临时关闭结束：时钟恢复显示");
         }
         UpdateTrayText();
@@ -1887,11 +1910,7 @@ public class MainForm : Form
         if (on) _cfg.MousePierce = false;
         ConfigStore.Log("设置变更：鼠标躲避=" + on + "，鼠标穿透=" + _cfg.MousePierce);
         UpdatePierceStyle();
-        if (on) _motionTimer.Start();
-        else
-        {
-            if (_activeClockRule == null) _motionTimer.Start();
-        }
+        UpdateMotionTimer();
         ConfigStore.Save(_cfg);
         UpdateTrayIcon();
         SyncSettings();

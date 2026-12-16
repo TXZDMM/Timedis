@@ -362,8 +362,8 @@ public static class ConfigStore
         }
     }
 
-    /// <summary>日志超过 512KB 时改名留档重新开始，避免整表读写丢记录</summary>
-    private const long MaxLogBytes = 512 * 1024;
+    /// <summary>日志超过 256KB 时改名留档重新开始，避免整表读写丢记录</summary>
+    private const long MaxLogBytes = 256 * 1024;
 
     public static void Log(string message)
     {

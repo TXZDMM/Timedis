@@ -62,6 +62,7 @@ public class MainForm : Form
     private ToolStripMenuItem? _resumeItem;
     private bool _avoidUnfolding;
     private float _avoidProgress;
+    private DateTime _lastTopmostProbeAt = DateTime.MinValue;
     private int _avoidBaseWidth;
     private int _avoidBaseHeight;
     private int _avoidTileSize;
@@ -159,7 +160,7 @@ public class MainForm : Form
                 UpdateTickInterval();
                 ConfigStore.Log("刷新延迟 " + (int)(now - prev).TotalSeconds + " 秒，已重新刷新");
             }
-            CheckClockRules(); CheckRepeatNotice(); RenderFrame(); EnsureTopmost(); AlignTickToBoundary();
+            CheckClockRules(); CheckRepeatNotice(); RenderFrame(); PeriodicTopmostCheck(); AlignTickToBoundary();
         };
         // 30fps 足够顺滑，CPU/GPU 占用比 60fps 明显更低
         _motionTimer = new System.Windows.Forms.Timer { Interval = 33 };
@@ -254,7 +255,7 @@ public class MainForm : Form
         EnsureLayered();
         RenderFrame();
         UpdatePierceStyle();
-        if (_cfg.MouseAvoidance) _motionTimer.Start();
+        UpdateMotionTimer();
         if (_cfg.TemporaryDisabledUntil > DateTime.Now) StartPauseHide();
         UpdateTrayIcon();
         UpdateTrayText();
@@ -1161,7 +1162,7 @@ public class MainForm : Form
         ConfigStore.Log((isTest ? "提醒测试" : "提醒触发") + "：" + rule.Text);
         _forceRedraw = true;
         _timer.Interval = 250;
-        _motionTimer.Start();
+        UpdateMotionTimer();
         RenderFrame();
     }
 
@@ -1182,7 +1183,7 @@ public class MainForm : Form
             _forceRedraw = true;
             RenderFrame();
         }
-        if (!_avoidCanvasActive && !_avoidCompact && !_cfg.MouseAvoidance) _motionTimer.Stop();
+        UpdateMotionTimer();
         UpdateTickInterval();
         if (_hiddenForNotice)
         {
@@ -1252,7 +1253,7 @@ public class MainForm : Form
         if (_activeClockRule == null || _noticeClosing) return;
         _noticeClosing = true;
         _timer.Interval = 250;
-        _motionTimer.Start();
+        UpdateMotionTimer();
     }
 
     /// <summary>提醒期间窗口若正处于躲避折叠，先还原成完整时钟再计算面板基准</summary>
@@ -1555,7 +1556,47 @@ public class MainForm : Form
         {
             RenderFrame();
         }
-        if (_activeClockRule == null && !_avoidCanvasActive && !_avoidCompact && !_cfg.MouseAvoidance) _motionTimer.Stop();
+        UpdateMotionTimer();
+    }
+
+    /// <summary>只有提醒动画/横幅滚动期间才需要 30fps；仅开启鼠标躲避待机时用 200ms 低频探测光标，否则直接停表</summary>
+    private void UpdateMotionTimer()
+    {
+        bool bannerScrolling = _activeClockRule != null && _activeClockRule.BannerScroll
+            && _bannerTextWidth > 0 && _bannerWindow != null;
+        bool animating = _noticeClosing || _avoidCanvasActive || bannerScrolling
+            || (_activeClockRule != null && _noticeProgress < 1f);
+        if (animating)
+        {
+            if (_motionTimer.Interval != 33) _motionTimer.Interval = 33;
+            if (!_motionTimer.Enabled) _motionTimer.Start();
+            return;
+        }
+        // 关闭躲避时若仍处于折叠态，需要保留几拍定时器把完整时钟还原出来
+        bool idleAvoid = !_pauseHidden && (_cfg.MouseAvoidance || _avoidCompact);
+        if (idleAvoid)
+        {
+            if (_motionTimer.Interval != 200) _motionTimer.Interval = 200;
+            if (!_motionTimer.Enabled) _motionTimer.Start();
+            return;
+        }
+        if (_motionTimer.Enabled) _motionTimer.Stop();
+    }
+
+    /// <summary>置顶状态每拍做廉价样式检查，可能被其他置顶窗口遮挡时每 5 秒做一次完整可见性探测</summary>
+    private void PeriodicTopmostCheck()
+    {
+        if (!_cfg.Topmost || _activeClockRule != null || _layerHidden || !Visible || _menuOpen) return;
+        if (!Native.IsTopmost(Handle))
+        {
+            _lastTopmostProbeAt = DateTime.MinValue;
+            EnsureTopmost();
+            return;
+        }
+        DateTime now = DateTime.UtcNow;
+        if ((now - _lastTopmostProbeAt).TotalSeconds < 5) return;
+        _lastTopmostProbeAt = now;
+        EnsureTopmost();
     }
 
     /// <summary>每帧推进量：逐字模式按「字数 × 单字毫秒」换算，否则用固定缓动步长</summary>
@@ -1703,6 +1744,7 @@ public class MainForm : Form
         _avoidUnfolding = true;
         _avoidProgress = 1f;
         _forceRedraw = true;
+        UpdateMotionTimer();
     }
 
     private void RenderFrame()
@@ -2567,7 +2609,7 @@ public class MainForm : Form
             RenderFrame();
             if (_layerHidden) ConfigStore.Log("临时关闭结束，但当前仍在全屏遮挡，继续隐藏");
             else ConfigStore.Log("临时关闭结束：时钟恢复显示");
-            if (_cfg.MouseAvoidance) _motionTimer.Start();
+            UpdateMotionTimer();
         }
         UpdateTrayText();
         UpdateTrayIcon();
@@ -2807,11 +2849,7 @@ public class MainForm : Form
         if (on) _cfg.MousePierce = false;
         ConfigStore.Log("设置变更：鼠标躲避=" + on + "，鼠标穿透=" + _cfg.MousePierce);
         UpdatePierceStyle();
-        if (on) _motionTimer.Start();
-        else
-        {
-            if (_activeClockRule == null) _motionTimer.Start();
-        }
+        UpdateMotionTimer();
         ConfigStore.Save(_cfg);
         UpdateTrayIcon();
         SyncSettings();

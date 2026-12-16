@@ -41,7 +41,8 @@ foreach ($tf in $targets.Keys) {
   </startup>
 </configuration>
 "@
-    Set-Content -Path (Join-Path $OutDir ($name + ".exe.config")) -Value $cfg -Encoding UTF8
+    # 固定 ASCII，避免 Windows PowerShell 5 的 UTF8 编码写入 BOM
+    Set-Content -Path (Join-Path $OutDir ($name + ".exe.config")) -Value $cfg -Encoding ASCII
 }
 
 if ($failed.Count -gt 0) {
