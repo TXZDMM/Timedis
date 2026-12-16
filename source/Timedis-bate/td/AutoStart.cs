@@ -21,7 +21,7 @@ public static class AutoStart
         get
         {
             string name = Path.GetFileNameWithoutExtension(CurrentExePath);
-            return string.IsNullOrWhiteSpace(name) ? "Timedis" : name;
+            return string.IsNullOrWhiteSpace(name) ? "Timedis-bate" : name;
         }
     }
 
@@ -41,7 +41,7 @@ public static class AutoStart
                 }
             }
             catch { /* 取不到进程路径时回退 */ }
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "timedis.exe");
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "timedis2.exe");
         }
     }
 

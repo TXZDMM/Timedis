@@ -185,7 +185,7 @@ internal static class Program
             ShowTerminalCommands();
             while (true)
             {
-                Console.Write("TIMDIS> ");
+                Console.Write("timedis> ");
                 string? line = Console.ReadLine();
                 if (line == null || string.Equals(line.Trim(), "exit", StringComparison.OrdinalIgnoreCase)) break;
                 string[] command = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);

@@ -88,7 +88,7 @@ public class SettingsForm : Form
     {
         _main = main;
         _cfg = main.Config;
-        Text = "Timedis 设置";
+        Text = "Timedis-bate 设置";
         // 窗口可调整大小，但设置最小尺寸，避免列表被压缩到看不全
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = true;
@@ -96,7 +96,8 @@ public class SettingsForm : Form
         MinimumSize = new Size(1096, 540);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScroll = false;
-        AutoScaleMode = AutoScaleMode.None;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1080, 492);
         TopMost = true;
         Font = new Font("Microsoft YaHei UI", 9f);
@@ -375,7 +376,7 @@ public class SettingsForm : Form
         page.Controls.Add(website);
         page.Controls.Add(new Label
         {
-            Text = "支持的 CMD 命令：\n  timedis setting\n  timedis testclock\n  timedis -pierce [on|off]\n  timedis avoid [on|off]\n  timedis pause10 / pause120 / pauseday\n  timedis exit",
+            Text = "支持的 CMD 命令：\n  timedis2 setting\n  timedis2 testclock\n  timedis2 -pierce [on|off]\n  timedis2 avoid [on|off]\n  timedis2 pause10 / pause120 / pauseday\n  timedis2 exit",
             AutoSize = true, Location = new Point(24, 148), Font = new Font("Consolas", 10f),
         });
         var uninstall = new Button { Text = "卸载程序", Location = new Point(24, 272), Size = new Size(110, 30) };
@@ -386,7 +387,7 @@ public class SettingsForm : Form
     private void ConfirmUninstall()
     {
         var result = MessageBox.Show(this,
-            "卸载会删除程序本身、设置和开机自启项，确定继续吗？",
+            "卸载会删除本版本 Timedis-bate 的程序文件（包括同目录的各框架变体）、设置和开机自启项，确定继续吗？",
             "卸载", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
         if (result != DialogResult.Yes) return;
         try
@@ -466,7 +467,7 @@ public class SettingsForm : Form
         if (r.RepeatNotice) parts.Add("循环");
         if (r.CharByChar) parts.Add("逐字");
         if (r.BannerScroll) parts.Add("横幅");
-        if (!string.IsNullOrWhiteSpace(r.CustomSoundFile)) parts.Add("提示音");
+        if (r.PlaySound && !string.IsNullOrWhiteSpace(r.CustomSoundFile)) parts.Add("提示音");
         if (r.CmdAfterNotice) parts.Add("命令");
         return string.Join("·", parts);
     }
@@ -726,6 +727,7 @@ public class SettingsForm : Form
             }
             // 穿透与躲避互斥：界面上直接禁用，而不是加载时静默改配置
             _avoidCk.Enabled = !_pierceCk.Checked;
+            if (_avoidSizeNum != null) _avoidSizeNum.Enabled = _cfg.MouseAvoidance && !_pierceCk.Checked;
             _main.ApplyPierce(_pierceCk.Checked);
         };
         _avoidCk = AddCheck(iRow2, "鼠标躲避");
@@ -1037,7 +1039,7 @@ public class SettingsForm : Form
         if (_tabs == null || _tabs.TabPages.Count == 0) return;
         int need = 0;
         foreach (TabPage page in _tabs.TabPages)
-            need = Math.Max(need, ContentBottom(page, 0));
+            need = Math.Max(need, MeasurePageHeight(page));
         if (need <= 0) return;
         int tabH = need + 28;
         int totalH = tabH + 48 + 12;
@@ -1046,17 +1048,33 @@ public class SettingsForm : Form
         MinimumSize = new Size(1096, totalH + 40);
     }
 
-    /// <summary>递归求控件内容实际底边（含容器偏移），用于收紧窗口高度</summary>
-    private static int ContentBottom(Control parent, int offsetY)
+    /// <summary>按页面实际内容测量高度；Dock=Fill 的表格/日志框不能拿自身高度反推内容高度</summary>
+    private int MeasurePageHeight(TabPage page)
     {
-        int max = 0;
-        foreach (Control c in parent.Controls)
+        if (page.Text == "时钟" || page.Text == "日志") return 288;
+        var body = page.Controls.OfType<Panel>().FirstOrDefault(
+            p => p.Dock == DockStyle.Fill && p.Controls.OfType<TableLayoutPanel>().Any());
+        if (body != null)
         {
-            int top = offsetY + c.Top;
-            max = Math.Max(max, top + c.Height);
-            if (c.HasChildren) max = Math.Max(max, ContentBottom(c, top));
+            int total = body.Padding.Top + body.Padding.Bottom + 4;
+            foreach (TableLayoutPanel tlp in body.Controls.OfType<TableLayoutPanel>())
+            {
+                int groupMax = 0;
+                foreach (GroupBox g in tlp.Controls.OfType<GroupBox>())
+                {
+                    int gh = g.Height;
+                    if (_groupContent.TryGetValue(g, out FlowLayoutPanel? content))
+                        gh = Math.Max(gh, content.Bottom + 8);
+                    groupMax = Math.Max(groupMax, gh);
+                }
+                total += Math.Max(groupMax, tlp.Height) + tlp.Margin.Top + tlp.Margin.Bottom;
+            }
+            return total + 4;
         }
-        return max;
+        int bottom = 0;
+        foreach (Control c in page.Controls)
+            if (c.Visible) bottom = Math.Max(bottom, c.Bottom);
+        return Math.Max(48, bottom + 8);
     }
 
     private void StretchGroupsToPage()
@@ -1297,6 +1315,7 @@ public class SettingsForm : Form
             _weekCk.Checked = _cfg.ShowWeekday;
             _offscreenCk.Checked = _cfg.AllowOffscreenText;
             _avoidSizeNum.Value = JsonMini.Clamp(_cfg.MouseAvoidanceTileSize, 28, 140);
+            _avoidSizeNum.Enabled = _cfg.MouseAvoidance && !_pierceCk.Checked;
             _clockAlignCombo.SelectedIndex = (int)_cfg.ClockTextAlign;
             _dateAlignCombo.SelectedIndex = (int)_cfg.DateTextAlign;
             _multipleCk.Checked = _cfg.AllowMultipleInstances;

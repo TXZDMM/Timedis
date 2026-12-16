@@ -153,10 +153,12 @@ public class AppConfig
     public Color BackgroundColor => Color.FromArgb((BgAlpha * 255 / 100) << 24 | (BgColorArgb & 0xFFFFFF));
 }
 
-/// <summary>配置读写：固定放在 exe 同级 data time 目录（便携设计，配置跟着程序走）</summary>
+/// <summary>配置读写：固定放在 exe 同级 data time-bate 目录（与标准版隔离，便携设计）</summary>
 public static class ConfigStore
 {
-    private static readonly string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data time");
+    private static readonly string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data time-bate");
+    private static readonly string LegacySharedDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data time");
+    private static readonly string LegacySharedFilePath = Path.Combine(LegacySharedDir, "set setting.json");
     private static readonly string FilePath = Path.Combine(Dir, "set setting.json");
     private static readonly string BackupPath = Path.Combine(Dir, "set setting.json.bak");
     private static readonly string LegacyClockPath = Path.Combine(Dir, "clock.json");
@@ -195,6 +197,7 @@ public static class ConfigStore
         try
         {
             Directory.CreateDirectory(Dir);
+            if (!File.Exists(FilePath)) TryMigrateSharedConfig();
             if (File.Exists(FilePath))
             {
                 try
@@ -244,6 +247,27 @@ public static class ConfigStore
         var fresh = new AppConfig();
         try { Save(fresh); } catch { /* 无权限等极端情况不阻塞启动 */ }
         return fresh;
+    }
+
+    /// <summary>旧版贝塔与标准版共用 data time：仅当旧配置确含贝塔字段时复制到独立目录，不修改旧目录</summary>
+    private static void TryMigrateSharedConfig()
+    {
+        try
+        {
+            if (!File.Exists(LegacySharedFilePath)) return;
+            string json = File.ReadAllText(LegacySharedFilePath);
+            bool looksBeta = json.Contains("\"LayerFullscreen\"") || json.Contains("\"WrapText\"")
+                || json.Contains("\"BannerScroll\"") || json.Contains("\"NoticeDir\"")
+                || json.Contains("\"EffectsMigrated\"");
+            if (!looksBeta) return;
+            var migrated = JsonMini.DeserializeConfig(json);
+            Save(migrated);
+            Log("已从旧版共享目录迁移贝塔版配置到 data time-bate");
+        }
+        catch (Exception ex)
+        {
+            Log("旧版贝塔配置迁移失败：" + ex.Message);
+        }
     }
 
     /// <summary>主配置损坏时尝试从 .bak 恢复；恢复失败返回 null</summary>
@@ -392,9 +416,9 @@ public static class ConfigStore
                     rule.BannerRightToLeft = c.BannerRightToLeft;
                     rule.BannerSpeedMs = c.BannerSpeedMs;
                     rule.NoticeDir = c.NoticeDir;
-                    rule.CustomSoundFile = c.CustomSoundFile;
+                    rule.CustomSoundFile = c.CustomSoundFile ?? "";
                     rule.CmdAfterNotice = c.CmdAfterNotice;
-                    rule.CmdText = c.CmdText;
+                    rule.CmdText = c.CmdText ?? "";
                     rule.CmdAsAdmin = c.CmdAsAdmin;
                 }
             }
@@ -404,9 +428,9 @@ public static class ConfigStore
         {
             rule.TimeMinutes = JsonMini.Clamp(rule.TimeMinutes, 0, 1439);
             // 显示时长下限 1 秒：0 秒的提醒等于永不显示，旧配置一并纠正
-            rule.DisplaySeconds = JsonMini.Clamp(rule.DisplaySeconds, 1, 60);
+            rule.DisplaySeconds = JsonMini.Clamp(rule.DisplaySeconds, 1, 3600);
             if (string.IsNullOrEmpty(rule.Text)) rule.Text = "提醒";
-            if (rule.Text.Length > 30) rule.Text = rule.Text.Substring(0, 30);
+            if (rule.Text.Length > 32767) rule.Text = rule.Text.Substring(0, 32767);
             rule.RepeatNoticeIntervalSeconds = JsonMini.Clamp(rule.RepeatNoticeIntervalSeconds, 1, 3600);
             rule.CharStepMs = JsonMini.Clamp(rule.CharStepMs, 20, 1000);
             rule.BannerSpeedMs = JsonMini.Clamp(rule.BannerSpeedMs, 16, 500);

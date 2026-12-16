@@ -66,16 +66,47 @@ internal static class Uninstaller
     private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
         uint flags, uint timeout, out IntPtr result);
 
-    /// <summary>程序退出后用系统 PowerShell 删除 exe、配置和 data time 目录</summary>
+    /// <summary>同目录中与当前版本同产品的 exe 及其 .config（含五个框架变体）</summary>
+    private static List<string> FindProductFiles(string exe, string dir)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string path)
+        {
+            if (!string.IsNullOrEmpty(path) && seen.Add(path)) result.Add(path);
+        }
+        Add(exe);
+        Add(exe + ".config");
+        try
+        {
+            if (Directory.Exists(dir))
+            {
+                foreach (string file in Directory.GetFiles(dir))
+                {
+                    string name = Path.GetFileName(file);
+                    bool releaseVariant = name.StartsWith("timedis V", StringComparison.OrdinalIgnoreCase)
+                        && (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                            || name.EndsWith(".exe.config", StringComparison.OrdinalIgnoreCase));
+                    if (releaseVariant) Add(file);
+                }
+            }
+        }
+        catch { }
+        return result;
+    }
+
+    /// <summary>程序退出后用系统 PowerShell 删除本版本程序文件、配置和 data time 目录</summary>
     private static void ScheduleDelete(string exe, string dir)
     {
-        string exeQ = exe.Replace("'", "''");
-        string cfgQ = (exe + ".config").Replace("'", "''");
+        var targets = FindProductFiles(exe, dir);
         string dirQ = dir.Replace("'", "''");
         var sb = new StringBuilder();
         sb.Append("Start-Sleep -Seconds 2; ");
-        sb.Append("Remove-Item -LiteralPath '" + exeQ + "' -Force -ErrorAction SilentlyContinue; ");
-        sb.Append("Remove-Item -LiteralPath '" + cfgQ + "' -Force -ErrorAction SilentlyContinue; ");
+        foreach (string target in targets)
+        {
+            string q = target.Replace("'", "''");
+            sb.Append("Remove-Item -LiteralPath '" + q + "' -Force -ErrorAction SilentlyContinue; ");
+        }
         sb.Append("$d = '" + dirQ + "'; ");
         sb.Append("if ($d -and (Test-Path -LiteralPath $d)) { ");
         sb.Append("Remove-Item -LiteralPath (Join-Path $d 'data time') -Recurse -Force -ErrorAction SilentlyContinue; ");

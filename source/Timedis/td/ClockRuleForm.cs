@@ -21,9 +21,6 @@ internal sealed class ClockRuleForm : Form
     private readonly ComboBox _repeat = new();
     private readonly ComboBox _sound = new();
 
-    // 提醒文字颜色、字体统一跟随时钟文字设置，条目内不再单独配色
-    private static readonly string TimeHint = "24 小时制";
-
     public ClockRuleForm(ClockRule? rule = null)
     {
         _rule = rule == null ? new ClockRule() : new ClockRule
@@ -36,6 +33,8 @@ internal sealed class ClockRuleForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(390, 404);
         Font = new Font("Microsoft YaHei UI", 9f);
         BuildUi();

@@ -113,43 +113,59 @@ internal static class Beta
             if (text != null) lines.Add(text);
             return lines;
         }
-        var sb = new System.Text.StringBuilder();
-        foreach (char c in text)
+        var format = StringFormat.GenericTypographic;
+        int pos = 0, n = text.Length;
+        while (pos < n)
         {
-            if (c == '\n')
+            int nl = text.IndexOf('\n', pos);
+            int lineEnd = nl < 0 ? n : nl;
+            if (pos == lineEnd)
             {
-                lines.Add(sb.ToString());
-                sb.Clear();
+                lines.Add("");
+                pos = nl >= 0 ? nl + 1 : lineEnd;
                 continue;
             }
-            if (sb.Length > 0)
+            int p = pos;
+            while (p < lineEnd)
             {
-                float curW = g.MeasureString(sb.ToString(), font).Width;
-                float charW = g.MeasureString(c.ToString(), font).Width;
-                if (curW + charW > maxWidth)
+                int lo = 1, hi = lineEnd - p, best = 0;
+                while (lo <= hi)
                 {
-                    string cur = sb.ToString();
-                    int cut = cur.Length;
-                    // 英文单词不拆：若溢出点前面最后一个空格之后全是 ASCII 字母数字…
-                    int sp = cur.LastIndexOf(' ');
-                    if (sp > 0 && sp >= cur.Length / 2)
+                    int mid = (lo + hi) / 2;
+                    string sub = text.Substring(p, mid);
+                    float w = g.MeasureString(sub, font, PointF.Empty, format).Width;
+                    if (w <= maxWidth) { best = mid; lo = mid + 1; }
+                    else hi = mid - 1;
+                }
+                int take = best > 0 ? best : 1;
+                if (p + take < lineEnd && take > 1)
+                {
+                    int segEnd = p + take;
+                    int sp = -1;
+                    for (int i = segEnd - 1; i >= p; i--)
+                    {
+                        if (text[i] == ' ') { sp = i; break; }
+                    }
+                    if (sp > p && sp - p >= take / 2)
                     {
                         bool asciiTail = true;
-                        for (int i = sp + 1; i < cur.Length; i++)
+                        for (int i = sp + 1; i < segEnd; i++)
                         {
-                            char tc = cur[i];
+                            char tc = text[i];
                             if (tc > 0x7F || !char.IsLetterOrDigit(tc)) { asciiTail = false; break; }
                         }
-                        if (asciiTail) cut = sp;
+                        if (asciiTail) take = sp - p;
                     }
-                    lines.Add(cur.Substring(0, cut).TrimEnd());
-                    sb.Clear();
-                    sb.Append(cur.Substring(cut).TrimStart());
                 }
+                if (take < 1) take = 1;
+                lines.Add(text.Substring(p, take).TrimEnd());
+                p += take;
+                while (p < lineEnd && text[p] == ' ') p++;
             }
-            sb.Append(c);
+            if (nl < 0) break;
+            pos = nl + 1;
         }
-        if (sb.Length > 0) lines.Add(sb.ToString());
+        if (lines.Count == 0) lines.Add("");
         return lines;
     }
 }

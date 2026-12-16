@@ -53,8 +53,9 @@ internal sealed class ClockRuleForm : Form
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
         TopMost = true;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(460, 660);
-        AutoScaleMode = AutoScaleMode.None;
         Font = new Font("Microsoft YaHei UI", 9f);
         BuildUi();
         LoadRule();
@@ -213,9 +214,9 @@ internal sealed class ClockRuleForm : Form
         _charNum.Minimum = 20; _charNum.Maximum = 1000; _charNum.Increment = 10;
         eRow2.Controls.Add(_charNum);
 
-        // 顶部横幅滚动
+        // 独立横幅滚动
         var eRow3 = NewRow(effectTable, 32);
-        _bannerCk.Text = "顶部横幅滚动";
+        _bannerCk.Text = "独立横幅滚动";
         _bannerCk.AutoSize = true;
         _bannerCk.CheckedChanged += (s, e) =>
         {

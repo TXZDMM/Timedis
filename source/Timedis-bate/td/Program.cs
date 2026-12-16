@@ -58,7 +58,7 @@ internal static class Program
 
         // 保存失败只提示一次，避免反复弹窗打断使用
         ConfigStore.SaveFailed += msg => { try { MessageBox.Show(
-            "设置保存失败：" + msg + "\n\n请检查程序所在目录是否可写。", "Timedis",
+            "设置保存失败：" + msg + "\n\n请检查程序所在目录是否可写。", "Timedis-bate",
             MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { } };
 
         var cfg = LoadConfigOnce();
@@ -78,7 +78,7 @@ internal static class Program
                 "当前程序所在目录不可写，设置将无法保存，日志也不会生成。\n\n" +
                 "请把本程序放到可写的目录（例如用户目录、U 盘）后再运行。\n" +
                 "程序仍可正常显示时钟。",
-                "Timedis", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                "Timedis-bate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         catch { }
     }
@@ -181,11 +181,11 @@ internal static class Program
         {
             Console.SetIn(new StreamReader(Console.OpenStandardInput()));
             Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
-            Console.WriteLine("Timedis 交互终端。输入 help 查看命令，输入 exit 退出。\n");
+            Console.WriteLine("Timedis-bate 交互终端。输入 help 查看命令，输入 exit 退出。\n");
             ShowTerminalCommands();
             while (true)
             {
-                Console.Write("TIMDIS> ");
+                Console.Write("timedis2> ");
                 string? line = Console.ReadLine();
                 if (line == null || string.Equals(line.Trim(), "exit", StringComparison.OrdinalIgnoreCase)) break;
                 string[] command = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
@@ -385,7 +385,7 @@ internal static class Program
 
     private static void ShowNotRunning(string message)
     {
-        MessageBox.Show(message, "Timedis", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        MessageBox.Show(message, "Timedis-bate", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private static void ShowHelp()
@@ -394,27 +394,27 @@ internal static class Program
         string help =
             "Timedis-bate 课堂时钟 - 命令行控制  (v" + version + ")\n" +
             "================================\n\n" +
-            "  timedis                  启动时钟（无参数，等同双击）\n" +
-            "  timedis shell            在当前命令行打开交互终端\n" +
-            "  timedis exit             退出正在运行的时钟（兼容 -exit / -e）\n" +
-            "  timedis setting          打开设置面板（兼容 -settings / -s）\n" +
-            "  timedis -pierce [on|off] 鼠标穿透（缺省=切换）\n" +
-            "  timedis -top   [on|off]  始终置顶（缺省=切换）\n" +
-            "  timedis -sec   [on|off]  显示秒数（缺省=切换）\n" +
-            "  timedis -hour  [on|off]  24小时制（缺省=切换）\n" +
-            "  timedis -autostart [on|off] 开机自启（缺省=切换）\n" +
-            "  timedis -pos  左上|右上|左下|右下  四角定位\n" +
-            "  timedis -opacity 10~100  窗口透明度\n" +
-            "  timedis -fontsize 12~288 字体大小(像素)\n" +
-            "  timedis testclock        测试第一条时钟提醒\n" +
-            "  timedis avoid [on|off]   鼠标躲避\n" +
-            "  timedis pause10 / pause120 / pauseday  暂停提醒\n" +
-            "  timedis install-path     把程序目录加入当前用户 PATH（手动执行才修改）\n" +
-            "  timedis uninstall-path   从当前用户 PATH 移除程序目录\n" +
-            "  timedis -help / -h       显示本帮助\n\n" +
+            "  timedis2                  启动时钟（无参数，等同双击）\n" +
+            "  timedis2 shell            在当前命令行打开交互终端\n" +
+            "  timedis2 exit             退出正在运行的时钟（兼容 -exit / -e）\n" +
+            "  timedis2 setting          打开设置面板（兼容 -settings / -s）\n" +
+            "  timedis2 -pierce [on|off] 鼠标穿透（缺省=切换）\n" +
+            "  timedis2 -top   [on|off]  始终置顶（缺省=切换）\n" +
+            "  timedis2 -sec   [on|off]  显示秒数（缺省=切换）\n" +
+            "  timedis2 -hour  [on|off]  24小时制（缺省=切换）\n" +
+            "  timedis2 -autostart [on|off] 开机自启（缺省=切换）\n" +
+            "  timedis2 -pos  左上|右上|左下|右下  四角定位\n" +
+            "  timedis2 -opacity 10~100  窗口透明度\n" +
+            "  timedis2 -fontsize 12~288 字体大小(像素)\n" +
+            "  timedis2 testclock        测试第一条时钟提醒\n" +
+            "  timedis2 avoid [on|off]   鼠标躲避\n" +
+            "  timedis2 pause10 / pause120 / pauseday  暂停提醒\n" +
+            "  timedis2 install-path     把程序目录加入当前用户 PATH（手动执行才修改）\n" +
+            "  timedis2 uninstall-path   从当前用户 PATH 移除程序目录\n" +
+            "  timedis2 -help / -h       显示本帮助\n\n" +
             "说明：带参数启动时不会新建窗口，指令直接作用于正在运行的时钟实例；\n" +
             "参数不区分大小写。";
-        MessageBox.Show(help, "Timedis 命令行帮助",
+        MessageBox.Show(help, "Timedis-bate 命令行帮助",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 }

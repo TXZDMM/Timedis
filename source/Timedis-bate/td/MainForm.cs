@@ -84,6 +84,7 @@ public class MainForm : Form
     private TimeSpan _clockOffset = TimeSpan.Zero;
     private bool _calibrationInProgress;
     private int _calibrationSeq;
+    private string _calibrationRequestKey = "";
     private bool _calibrationMismatchLogged;
     private string _calibrationStatus = "未校准";
     private readonly EventHandler _displayChangedHandler;
@@ -100,8 +101,9 @@ public class MainForm : Form
     private bool _layerRaised;
     private NoticeDirection _noticeDir = NoticeDirection.Side;
     private int _noticePanelHeight;
+    private List<string> _noticeWrappedLines = new();
+    private List<float> _noticeLineWidths = new();
     private int _noticeClockOffsetY;
-    private float _bannerShift;
     private DateTime _repeatNoticeAt = DateTime.MinValue;
     /// <summary>本次重播是否来自「测试」以及测试剩余的循环次数（测试最多循环 3 次…</summary>
     private bool _repeatIsTest;
@@ -249,7 +251,7 @@ public class MainForm : Form
         UpdateTrayIcon();
         UpdateTrayText();
         RefreshTimeCalibration();
-        _calibrationTimer.Start();
+        if (_cfg.TimeCalibration != TimeCalibrationMode.System) _calibrationTimer.Start();
         _timer.Start();
     }
 
@@ -794,8 +796,10 @@ public class MainForm : Form
     {
         if (_cfg.TimeCalibration == TimeCalibrationMode.System)
         {
+            _calibrationTimer.Stop();
             // 作废所有在途请求：否则后台返回时会把偏移又写回来
             _calibrationSeq++;
+            _calibrationRequestKey = "";
             _calibrationInProgress = false;
             _clockOffset = TimeSpan.Zero;
             _calibrationStatus = "使用系统时间";
@@ -804,7 +808,16 @@ public class MainForm : Form
             ConfigStore.Log("时间校准：使用系统时间");
             return;
         }
-        if (_calibrationInProgress) return;
+        if (!_calibrationTimer.Enabled) _calibrationTimer.Start();
+        string requestKey = _cfg.TimeCalibration + "|" + (_cfg.TimeServer ?? "");
+        bool sourceChanged = !string.Equals(requestKey, _calibrationRequestKey, StringComparison.Ordinal);
+        _calibrationRequestKey = requestKey;
+        if (_calibrationInProgress)
+        {
+            if (!sourceChanged) return;
+            _calibrationSeq++;
+            _calibrationInProgress = false;
+        }
         _calibrationInProgress = true;
         int seq = ++_calibrationSeq;
         var servers = ServerList();
@@ -872,7 +885,7 @@ public class MainForm : Form
 
     public void TestClockRule(ClockRule rule)
     {
-        FinishNoticeImmediately();
+        FinishNoticeImmediately(interrupted: true);
         _pendingRules.Clear();
         _testRepeatLeft = 3;
         ConfigStore.Log("测试提醒：" + rule.Text);
@@ -895,7 +908,6 @@ public class MainForm : Form
         _baseLocation = Location;
         var workingArea = WorkingArea();
         _noticeDir = rule.NoticeDir;
-        _bannerShift = 0f;
         _noticeProgress = 0f;
         _noticeClosing = false;
         _repeatNoticeAt = DateTime.MinValue;
@@ -907,6 +919,9 @@ public class MainForm : Form
         int baseW = Math.Max(1, _noticeBaseWidth);
         int baseH = Math.Max(1, _noticeBaseHeight);
 
+        _noticeWrappedLines = new List<string>();
+        _noticeLineWidths = new List<float>();
+
         if (rule.BannerScroll)
         {
             // 横幅独立成层：横贯整个屏幕的一条文字带，时钟窗口的尺寸、位置、拖动全部不受影响
@@ -914,6 +929,7 @@ public class MainForm : Form
             int w = Math.Max(240, screen.Width);
             SetNoticeFont(FitNoticeFont(rule.Text, w - _pad * 2 - _cfg.OutlineWidth * 2));
             SizeF sz = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
+            CacheSingleNoticeLine(rule.Text ?? "", sz);
             _bannerTextWidth = (int)Math.Ceiling(sz.Width);
             int bannerH = JsonMini.Clamp((int)Math.Ceiling(sz.Height) + 4 + _cfg.OutlineWidth * 2, 24,
                                          Math.Max(24, workingArea.Height - 24));
@@ -932,19 +948,31 @@ public class MainForm : Form
             _bannerBandRect = new Rectangle(screen.Left, bandTop, screen.Width, bannerH);
             var banner = EnsureBannerWindow();
             banner.AnchorBottom = above;
-            banner.ShowBand(rule.Text, _noticeFont, _noticeTextColor, _cfg.BackgroundColor, _cfg.OutlineColor,
+            banner.ShowBand(rule.Text ?? "", _noticeFont, _noticeTextColor, _cfg.BackgroundColor, _cfg.OutlineColor,
                             _cfg.OutlineWidth, _bannerBandRect, rule.BannerRightToLeft, pxPerSec, _cfg.Opacity);
-            _bannerShift = 0f;
         }
         else if (_noticeDir == NoticeDirection.Up || _noticeDir == NoticeDirection.Down)
         {
             DisposeBannerWindow();
             // 上下拉出：窗口纵向扩展，面板贴在时钟上方或下方
-            SetNoticeFont(FitNoticeFont(rule.Text, baseW - _pad * 2 - _cfg.OutlineWidth * 2));
-            SizeF sz = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
-            int panelH = (int)Math.Ceiling(sz.Height) + _pad * 2 + _cfg.OutlineWidth * 2;
+            int contentW = Math.Max(1, baseW - _pad * 2 - _cfg.OutlineWidth * 2);
+            int maxPanelH = Math.Max(40, workingArea.Height - 16);
+            int panelH;
+            if (_cfg.WrapText)
+            {
+                panelH = PrepareWrappedNotice(rule.Text ?? "", contentW, maxPanelH);
+                panelH = JsonMini.Clamp(panelH, 40, maxPanelH);
+            }
+            else
+            {
+                SetNoticeFont(FitNoticeFont(rule.Text, contentW));
+                SizeF sz = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
+                CacheSingleNoticeLine(rule.Text ?? "", sz);
+                panelH = (int)Math.Ceiling(sz.Height) + _pad * 2 + _cfg.OutlineWidth * 2;
+                panelH = JsonMini.Clamp(panelH, 40, maxPanelH);
+            }
             _noticePanelWidth = baseW;
-            _noticePanelHeight = JsonMini.Clamp(panelH, 40, Math.Max(40, workingArea.Height - 40));
+            _noticePanelHeight = panelH;
             _noticeFromLeft = false;
             _noticeClockOffset = 0;
             int y = _noticeDir == NoticeDirection.Up
@@ -966,23 +994,53 @@ public class MainForm : Form
             _noticeFromLeft = fromLeft;
 
             int available = _cfg.NoticeMovesClock
-                ? Math.Max(0, workingArea.Width - baseW - 8)
-                : (fromLeft ? roomLeft : roomRight);
-            available = Math.Max(available, 96);
+                ? Math.Max(1, workingArea.Width - baseW - 8)
+                : Math.Max(1, fromLeft ? roomLeft : roomRight);
+            int maxPanel = Math.Max(1, available);
+            int minPanel = Math.Min(baseW, maxPanel);
+            int wantedPanel;
+            int panelH = baseH;
 
-            SetNoticeFont(FitNoticeFont(rule.Text, available - _pad * 2 - _cfg.OutlineWidth * 2));
-            SizeF noticeSize = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
-            int wantedPanel = (int)Math.Ceiling(noticeSize.Width) + _pad * 2 + _cfg.OutlineWidth * 2;
-            _noticePanelWidth = Math.Min(Math.Max(baseW, wantedPanel), Math.Max(baseW, available));
-            _noticePanelHeight = baseH;
-            _noticeClockOffsetY = 0;
+            if (_cfg.WrapText)
+            {
+                SetNoticeFont(_font);
+                SizeF prefSize = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
+                wantedPanel = (int)Math.Ceiling(prefSize.Width) + _pad * 2 + _cfg.OutlineWidth * 2;
+                _noticePanelWidth = Math.Min(Math.Max(minPanel, wantedPanel), maxPanel);
+                int contentW = Math.Max(1, _noticePanelWidth - _pad * 2 - _cfg.OutlineWidth * 2);
+                int maxPanelH = Math.Max(baseH, workingArea.Height - 8);
+                int desiredH = PrepareWrappedNotice(rule.Text ?? "", contentW, maxPanelH);
+                panelH = Math.Min(Math.Max(baseH, desiredH), maxPanelH);
+            }
+            else
+            {
+                SetNoticeFont(FitNoticeFont(rule.Text, Math.Max(1, available - _pad * 2 - _cfg.OutlineWidth * 2)));
+                SizeF noticeSize = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
+                CacheSingleNoticeLine(rule.Text ?? "", noticeSize);
+                wantedPanel = (int)Math.Ceiling(noticeSize.Width) + _pad * 2 + _cfg.OutlineWidth * 2;
+                _noticePanelWidth = Math.Min(Math.Max(minPanel, wantedPanel), maxPanel);
+            }
+
+            _noticePanelHeight = panelH;
+            int windowH = Math.Max(baseH, panelH);
+            int extra = windowH - baseH;
+            int windowY = _baseLocation.Y;
+            int clockOffsetY = 0;
+            if (extra > 0)
+            {
+                int idealY = _baseLocation.Y - extra / 2;
+                windowY = JsonMini.Clamp(idealY, workingArea.Top,
+                    Math.Max(workingArea.Top, workingArea.Bottom - windowH));
+                clockOffsetY = _baseLocation.Y - windowY;
+            }
+            _noticeClockOffsetY = clockOffsetY;
 
             int totalWidth = baseW + _noticePanelWidth;
             int x = fromLeft ? _baseLocation.X - _noticePanelWidth : _baseLocation.X;
             if (_cfg.NoticeMovesClock)
                 x = JsonMini.Clamp(x, workingArea.Left, Math.Max(workingArea.Left, workingArea.Right - totalWidth));
             _noticeClockOffset = _baseLocation.X - x;
-            Bounds = new Rectangle(new Point(x, _baseLocation.Y), new Size(totalWidth, baseH));
+            Bounds = new Rectangle(new Point(x, windowY), new Size(totalWidth, windowH));
         }
 
         if (rule.PlaySound) Beta.PlaySound(rule.CustomSoundFile);
@@ -993,8 +1051,8 @@ public class MainForm : Form
         RenderFrame();
     }
 
-    /// <summary>立即结束提醒并恢复基准尺寸（测试、退出时使用）</summary>
-    private void FinishNoticeImmediately()
+    /// <summary>立即结束提醒并恢复基准尺寸；interrupted=true 时不执行命令、不排下一次重播</summary>
+    private void FinishNoticeImmediately(bool interrupted)
     {
         bool wasActive = _activeClockRule != null || _noticeClosing;
         DisposeBannerWindow();
@@ -1020,9 +1078,14 @@ public class MainForm : Form
         }
         bool isTest = _noticeIsTest;
         _noticeIsTest = false;
-        if (wasActive && _lastRule != null)
+        if (interrupted)
         {
-            // 完成后执行命令（可管理员），失败只记日志
+            _repeatNoticeAt = DateTime.MinValue;
+            _testRepeatLeft = 0;
+        }
+        else if (wasActive && _lastRule != null)
+        {
+            // 正常播完后才执行命令（可管理员），失败只记日志
             if (_lastRule.CmdAfterNotice)
                 Beta.RunCommand(_lastRule.CmdText, _lastRule.CmdAsAdmin, isTest);
             // 循环拉出收回：按设定间隔再次播放同一条提醒
@@ -1074,20 +1137,26 @@ public class MainForm : Form
         _forceRedraw = true;
     }
 
-    /// <summary>提醒文字超出可用宽度时逐级缩小字号（最低 70%）</summary>
+    /// <summary>提醒文字超出可用宽度时逐级缩小字号（最低 40%）；极窄空间也会返回最小候选</summary>
     private Font FitNoticeFont(string text, float maxContentWidth)
     {
         if (maxContentWidth <= 0) return _font;
         SizeF sz = _measureGfx.MeasureString(text, _font, PointF.Empty, StringFormat.GenericTypographic);
         if (sz.Width <= maxContentWidth) return _font;
-        for (float scale = 0.95f; scale > 0.699f; scale -= 0.05f)
+        Font smallest = _font;
+        for (float scale = 0.95f; scale > 0.399f; scale -= 0.05f)
         {
             var candidate = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
             sz = _measureGfx.MeasureString(text, candidate, PointF.Empty, StringFormat.GenericTypographic);
-            if (sz.Width <= maxContentWidth) return candidate;
-            candidate.Dispose();
+            if (sz.Width <= maxContentWidth)
+            {
+                if (smallest != _font) smallest.Dispose();
+                return candidate;
+            }
+            if (smallest != _font) smallest.Dispose();
+            smallest = candidate;
         }
-        return _font;
+        return smallest;
     }
 
     private BannerWindow EnsureBannerWindow()
@@ -1111,6 +1180,65 @@ public class MainForm : Form
         if (_noticeFontOwned) { try { _noticeFont?.Dispose(); } catch { } }
         _noticeFont = font;
         _noticeFontOwned = font != _font;
+    }
+
+    private void CacheSingleNoticeLine(string text, SizeF measured)
+    {
+        _noticeWrappedLines = new List<string> { text ?? "" };
+        _noticeLineWidths = new List<float> { measured.Width };
+    }
+
+    /// <summary>按实际换行结果预计算面板高度并缓存每行宽度；超高时逐级缩小字号，绘制阶段不再测量</summary>
+    private int PrepareWrappedNotice(string text, int maxWidth, int maxHeight)
+    {
+        SetNoticeFont(_font);
+        var format = StringFormat.GenericTypographic;
+        var lines = Beta.WrapLines(_measureGfx, text, _noticeFont, Math.Max(1, maxWidth));
+        int lineH = (int)Math.Ceiling(_noticeFont.GetHeight()) + 4;
+        int totalH = lines.Count * lineH + _pad * 2 + _cfg.OutlineWidth * 2;
+        if (totalH > maxHeight)
+        {
+            float baseSize = _font.Size;
+            Font? fallback = null;
+            List<string>? fallbackLines = null;
+            int fallbackLineH = lineH, fallbackTotal = totalH;
+            for (float scale = 0.9f; scale >= 0.249f; scale -= 0.08f)
+            {
+                float px = Math.Max(8f, baseSize * scale);
+                var candidate = new Font(_font.FontFamily, px, _font.Style, GraphicsUnit.Pixel);
+                var candidateLines = Beta.WrapLines(_measureGfx, text, candidate, Math.Max(1, maxWidth));
+                int candidateLineH = (int)Math.Ceiling(candidate.GetHeight()) + 4;
+                int candidateTotal = candidateLines.Count * candidateLineH + _pad * 2 + _cfg.OutlineWidth * 2;
+                if (candidateTotal <= maxHeight)
+                {
+                    fallback?.Dispose();
+                    SetNoticeFont(candidate);
+                    lines = candidateLines;
+                    lineH = candidateLineH;
+                    totalH = candidateTotal;
+                    fallback = null;
+                    break;
+                }
+                fallback?.Dispose();
+                fallback = candidate;
+                fallbackLines = candidateLines;
+                fallbackLineH = candidateLineH;
+                fallbackTotal = candidateTotal;
+            }
+            if (fallback != null)
+            {
+                // 极长文本缩到最小字号仍超高时，使用最小字号尽量减少裁切
+                SetNoticeFont(fallback);
+                lines = fallbackLines ?? new List<string> { text ?? "" };
+                lineH = fallbackLineH;
+                totalH = fallbackTotal;
+            }
+        }
+        _noticeWrappedLines = lines;
+        _noticeLineWidths = new List<float>(lines.Count);
+        foreach (string line in lines)
+            _noticeLineWidths.Add(_measureGfx.MeasureString(line, _noticeFont, PointF.Empty, format).Width);
+        return totalH;
     }
 
     private void TestFirstClockRule()
@@ -1139,14 +1267,20 @@ public class MainForm : Form
         }
         if (_noticeClosing) return;
 
+        // 临时关闭 / 当天关闭 / 暂停隐藏期间不消费排队提醒，避免解除后补放陈旧提醒
+        if (_pauseHidden || _cfg.DisabledForDate.Date == now.Date
+            || _cfg.TemporaryDisabledUntil > DateTime.Now || _cfg.TemporaryDisabledUntil > now)
+        {
+            _pendingRules.Clear();
+            return;
+        }
+
         // 同一分钟内的多条提醒排队依次播放，不再只显示第一条
         if (_pendingRules.Count > 0)
         {
             StartClockRule(_pendingRules.Dequeue(), isTest: false);
             return;
         }
-
-        if (_cfg.DisabledForDate.Date == now.Date || _cfg.TemporaryDisabledUntil > now) return;
 
         bool enqueued = false;
         foreach (var rule in _cfg.ClockRules)
@@ -1188,7 +1322,7 @@ public class MainForm : Form
             {
                 _noticeProgress = Math.Max(0f, _noticeProgress - step);
                 _forceRedraw = true;
-                if (_noticeProgress <= 0f) FinishNoticeImmediately();
+                if (_noticeProgress <= 0f) FinishNoticeImmediately(interrupted: false);
             }
             else
             {
@@ -1248,6 +1382,13 @@ public class MainForm : Form
     /// <summary>循环拉出收回：到点后重播同一条提醒（不重复计触发日期）</summary>
     private void CheckRepeatNotice()
     {
+        if (_pauseHidden) return;
+        DateTime now = GetDisplayNow();
+        if (_cfg.DisabledForDate.Date == now.Date || _cfg.TemporaryDisabledUntil > DateTime.Now || _cfg.TemporaryDisabledUntil > now)
+        {
+            _repeatNoticeAt = DateTime.MinValue;
+            return;
+        }
         if (_lastRule == null || !_lastRule.RepeatNotice || _activeClockRule != null) return;
         if (_repeatNoticeAt == DateTime.MinValue || DateTime.Now < _repeatNoticeAt) return;
         // 规则被删掉或改成不循环后，不再自动重播
@@ -1493,8 +1634,8 @@ public class MainForm : Form
         else
         {
             panel = _noticeFromLeft
-                ? new Rectangle(bounds.X, bounds.Y, _noticePanelWidth, _noticeBaseHeight)
-                : new Rectangle(bounds.X + canvasX + _noticeBaseWidth, bounds.Y, _noticePanelWidth, _noticeBaseHeight);
+                ? new Rectangle(bounds.X, bounds.Y, _noticePanelWidth, _noticePanelHeight)
+                : new Rectangle(bounds.X + canvasX + _noticeBaseWidth, bounds.Y, _noticePanelWidth, _noticePanelHeight);
             reveal = _noticeFromLeft
                 ? new Rectangle(panel.Right - visibleW, panel.Y, visibleW, panel.Height)
                 : new Rectangle(panel.X, panel.Y, visibleW, panel.Height);
@@ -1512,21 +1653,27 @@ public class MainForm : Form
         g.Restore(st);
     }
 
-    /// <summary>在面板内绘制提醒文字：自动换行 / 逐字裁剪 / 描边，均居中</summary>
+    /// <summary>在面板内绘制提醒文字：使用预警好的换行与行宽（逐字裁剪 / 描边，均居中）</summary>
     private void DrawNoticeText(Graphics g, string text, Rectangle panel, float eased)
     {
         var rule = _activeClockRule;
         bool charByChar = rule?.CharByChar == true;
+        int contentWidth = Math.Max(1, panel.Width - _pad * 2 - _cfg.OutlineWidth * 2);
         int textClipWidth = charByChar
-            ? (int)Math.Round((panel.Width - _pad * 2) * Math.Min(1f, eased * 1.4f))
+            ? (int)Math.Round(contentWidth * Math.Min(1f, eased * 1.4f))
             : panel.Width;
         var st = g.Save();
         if (charByChar && textClipWidth > 0)
             g.SetClip(new Rectangle(panel.X + _pad, panel.Y, Math.Max(1, textClipWidth), panel.Height), CombineMode.Intersect);
 
-        var lines = _cfg.WrapText
-            ? Beta.WrapLines(g, text, _noticeFont, Math.Max(40, panel.Width - _pad * 2))
-            : new System.Collections.Generic.List<string> { text };
+        var lines = _noticeWrappedLines;
+        if (lines == null || lines.Count == 0)
+        {
+            lines = new System.Collections.Generic.List<string> { text ?? "" };
+            _noticeLineWidths = new System.Collections.Generic.List<float> {
+                g.MeasureString(text ?? "", _noticeFont, PointF.Empty, StringFormat.GenericTypographic).Width
+            };
+        }
         float lineH = _noticeFont.GetHeight() + 4;
         float totalH = lineH * lines.Count;
         float y = panel.Y + Math.Max(_pad, (panel.Height - totalH) / 2f);
@@ -1536,20 +1683,23 @@ public class MainForm : Form
             : null;
         try
         {
-        foreach (string line in lines)
-        {
-            SizeF sz = g.MeasureString(line, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
-            float x = panel.X + Math.Max(_pad, (panel.Width - sz.Width) / 2f);
-            if (outlinePen != null)
+            for (int i = 0; i < lines.Count; i++)
             {
-                using var path = new GraphicsPath();
-                path.AddString(line, _noticeFont.FontFamily, (int)_noticeFont.Style, _noticeFont.Size,
-                    new PointF(x, y), StringFormat.GenericTypographic);
-                g.DrawPath(outlinePen, path);
+                string line = lines[i];
+                float lineW = i < _noticeLineWidths.Count
+                    ? _noticeLineWidths[i]
+                    : g.MeasureString(line, _noticeFont, PointF.Empty, StringFormat.GenericTypographic).Width;
+                float x = panel.X + Math.Max(_pad, (panel.Width - lineW) / 2f);
+                if (outlinePen != null)
+                {
+                    using var path = new GraphicsPath();
+                    path.AddString(line, _noticeFont.FontFamily, (int)_noticeFont.Style, _noticeFont.Size,
+                        new PointF(x, y), StringFormat.GenericTypographic);
+                    g.DrawPath(outlinePen, path);
+                }
+                g.DrawString(line, _noticeFont, brush, x, y, StringFormat.GenericTypographic);
+                y += lineH;
             }
-            g.DrawString(line, _noticeFont, brush, x, y, StringFormat.GenericTypographic);
-            y += lineH;
-        }
         }
         finally { outlinePen?.Dispose(); }
         g.Restore(st);
@@ -1686,11 +1836,12 @@ public class MainForm : Form
     private void DrawFoldedTile(Graphics g, int x, int y, int size, float progress)
     {
         int alpha = JsonMini.Clamp((int)(255 * progress), 0, 255);
+        Color tileColor = _cfg.BackgroundColor;
         if (alpha > 0)
         {
-            // Match the main panel's background…
+            // 跟随主面板背景色：只按折叠进度与背景不透明度缩放 alpha，避免浅色主题下黑底黑字
             int fillAlpha = _cfg.BgAlpha > 0 ? _cfg.BgAlpha * 255 / 100 : 255;
-            using var tileBrush = new SolidBrush(Color.FromArgb(alpha * fillAlpha / 255, Color.Black));
+            using var tileBrush = new SolidBrush(Color.FromArgb(alpha * fillAlpha / 255, tileColor.R, tileColor.G, tileColor.B));
             g.FillRectangle(tileBrush, x, y, size, size);
         }
         if (alpha == 0) return;
@@ -1708,7 +1859,9 @@ public class MainForm : Form
 
         float junctionX = _avoidTileX < _avoidSourceX ? _avoidSourceX : _avoidSourceX + _avoidBaseWidth;
         float junctionY = _avoidTileY < _avoidSourceY ? _avoidSourceY : _avoidSourceY + _avoidBaseHeight;
-        using var crossPen = new Pen(Color.FromArgb(Math.Min(alpha, 100), Color.White), 1f);
+        int luminance = (299 * tileColor.R + 587 * tileColor.G + 114 * tileColor.B) / 1000;
+        Color crossBase = luminance > 150 ? Color.Black : Color.White;
+        using var crossPen = new Pen(Color.FromArgb(Math.Min(alpha, 100), crossBase), 1f);
         g.DrawLine(crossPen, junctionX - 5, junctionY, junctionX + 5, junctionY);
         g.DrawLine(crossPen, junctionX, junctionY - 5, junctionX, junctionY + 5);
     }
@@ -2082,7 +2235,9 @@ public class MainForm : Form
     private void StartPauseHide()
     {
         if (_cfg.TemporaryDisabledUntil <= DateTime.Now) { RestoreFromPause(); return; }
-        FinishNoticeImmediately();
+        FinishNoticeImmediately(interrupted: true);
+        _pendingRules.Clear();
+        _repeatNoticeAt = DateTime.MinValue;
         // 折叠/画布状态会改窗口尺寸，先回到基准位置再隐藏
         if (_avoidCompact || _avoidCanvasActive)
         {
@@ -2494,8 +2649,8 @@ public class MainForm : Form
         catch (Exception ex)
         {
             ConfigStore.Log("设置窗口打开失败：" + ex);
-            MessageBox.Show("设置窗口打开失败，请查看 data time\\log.txt。\n" + ex.Message,
-                "Timedis", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("设置窗口打开失败，请查看 data time-bate\\log.txt。\n" + ex.Message,
+                "Timedis-bate", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 }

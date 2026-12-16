@@ -81,6 +81,7 @@ public class MainForm : Form
     private TimeSpan _clockOffset = TimeSpan.Zero;
     private bool _calibrationInProgress;
     private int _calibrationSeq;
+    private string _calibrationRequestKey = "";
     private bool _calibrationMismatchLogged;
     private string _calibrationStatus = "未校准";
     private readonly EventHandler _displayChangedHandler;
@@ -470,6 +471,7 @@ public class MainForm : Form
             _calibrationTimer.Stop();
             // 作废所有在途请求：否则后台返回时会把偏移又写回来
             _calibrationSeq++;
+            _calibrationRequestKey = "";
             _calibrationInProgress = false;
             _clockOffset = TimeSpan.Zero;
             _calibrationStatus = "使用系统时间";
@@ -479,7 +481,16 @@ public class MainForm : Form
             return;
         }
         if (!_calibrationTimer.Enabled) _calibrationTimer.Start();
-        if (_calibrationInProgress) return;
+        string requestKey = _cfg.TimeCalibration + "|" + (_cfg.TimeServer ?? "");
+        bool sourceChanged = !string.Equals(requestKey, _calibrationRequestKey, StringComparison.Ordinal);
+        _calibrationRequestKey = requestKey;
+        if (_calibrationInProgress)
+        {
+            // 同一校准源的在途请求不重复发；换了模式或服务器则作废旧请求后重发
+            if (!sourceChanged) return;
+            _calibrationSeq++;
+            _calibrationInProgress = false;
+        }
         _calibrationInProgress = true;
         int seq = ++_calibrationSeq;
         var servers = ServerList();
@@ -571,15 +582,16 @@ public class MainForm : Form
 
         // 面板可用空间：移动时钟时用整屏，否则只用时钟这一侧的剩余空间
         int available = _cfg.NoticeMovesClock
-            ? Math.Max(0, workingArea.Width - _noticeBaseWidth - 8)
-            : (fromLeft ? roomLeft : roomRight);
-        available = Math.Max(available, 96);
+            ? Math.Max(1, workingArea.Width - _noticeBaseWidth - 8)
+            : Math.Max(1, fromLeft ? roomLeft : roomRight);
 
         // 文字放不下时先自动缩小字号，保证提醒内容完整可见
-        SetNoticeFont(FitNoticeFont(rule.Text, available - _pad * 2 - _cfg.OutlineWidth * 2));
+        SetNoticeFont(FitNoticeFont(rule.Text, Math.Max(1, available - _pad * 2 - _cfg.OutlineWidth * 2)));
         SizeF noticeSize = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
         int wantedPanel = (int)Math.Ceiling(noticeSize.Width) + _pad * 2 + _cfg.OutlineWidth * 2;
-        _noticePanelWidth = Math.Min(Math.Max(_noticeBaseWidth, wantedPanel), Math.Max(_noticeBaseWidth, available));
+        int maxPanel = Math.Max(1, available);
+        int minPanel = Math.Min(_noticeBaseWidth, maxPanel);
+        _noticePanelWidth = Math.Min(Math.Max(minPanel, wantedPanel), maxPanel);
 
         _noticeProgress = 0f;
         _noticeClosing = false;
@@ -653,14 +665,20 @@ public class MainForm : Form
         if (maxContentWidth <= 0) return _font;
         SizeF sz = _measureGfx.MeasureString(text, _font, PointF.Empty, StringFormat.GenericTypographic);
         if (sz.Width <= maxContentWidth) return _font;
-        for (float scale = 0.95f; scale > 0.699f; scale -= 0.05f)
+        Font smallest = _font;
+        for (float scale = 0.95f; scale > 0.399f; scale -= 0.05f)
         {
             var candidate = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
             sz = _measureGfx.MeasureString(text, candidate, PointF.Empty, StringFormat.GenericTypographic);
-            if (sz.Width <= maxContentWidth) return candidate;
-            candidate.Dispose();
+            if (sz.Width <= maxContentWidth)
+            {
+                if (smallest != _font) smallest.Dispose();
+                return candidate;
+            }
+            if (smallest != _font) smallest.Dispose();
+            smallest = candidate;
         }
-        return _font;
+        return smallest;
     }
 
     private void SetNoticeFont(Font font)
@@ -697,14 +715,20 @@ public class MainForm : Form
         }
         if (_noticeClosing) return;
 
+        // 临时关闭 / 当天关闭 / 暂停隐藏期间不消费排队提醒，避免解除后补放陈旧提醒
+        if (_pauseHidden || _cfg.DisabledForDate.Date == now.Date
+            || _cfg.TemporaryDisabledUntil > DateTime.Now || _cfg.TemporaryDisabledUntil > now)
+        {
+            _pendingRules.Clear();
+            return;
+        }
+
         // 同一分钟内的多条提醒排队依次播放，不再只显示第一条
         if (_pendingRules.Count > 0)
         {
             StartClockRule(_pendingRules.Dequeue(), isTest: false);
             return;
         }
-
-        if (_cfg.DisabledForDate.Date == now.Date || _cfg.TemporaryDisabledUntil > now) return;
 
         bool enqueued = false;
         foreach (var rule in _cfg.ClockRules)
@@ -1125,11 +1149,13 @@ public class MainForm : Form
     private void DrawFoldedTile(Graphics g, int x, int y, int size, float progress)
     {
         int alpha = JsonMini.Clamp((int)(255 * progress), 0, 255);
+        Color tileColor = _cfg.BackgroundColor;
         if (alpha > 0)
         {
-            // Match the main panel's background…
+            // 跟随主面板背景色：只按折叠进度与背景不透明度缩放 alpha，避免浅色主题下黑底黑字
             int fillAlpha = _cfg.BgAlpha > 0 ? _cfg.BgAlpha * 255 / 100 : 255;
-            using var tileBrush = new SolidBrush(Color.FromArgb(alpha * fillAlpha / 255, Color.Black));
+            using var tileBrush = new SolidBrush(Color.FromArgb(alpha * fillAlpha / 255,
+                tileColor.R, tileColor.G, tileColor.B));
             g.FillRectangle(tileBrush, x, y, size, size);
         }
         if (alpha == 0) return;
@@ -1147,7 +1173,9 @@ public class MainForm : Form
 
         float junctionX = _avoidTileX < _avoidSourceX ? _avoidSourceX : _avoidSourceX + _avoidBaseWidth;
         float junctionY = _avoidTileY < _avoidSourceY ? _avoidSourceY : _avoidSourceY + _avoidBaseHeight;
-        using var crossPen = new Pen(Color.FromArgb(Math.Min(alpha, 100), Color.White), 1f);
+        int luminance = (299 * tileColor.R + 587 * tileColor.G + 114 * tileColor.B) / 1000;
+        Color crossBase = luminance > 150 ? Color.Black : Color.White;
+        using var crossPen = new Pen(Color.FromArgb(Math.Min(alpha, 100), crossBase), 1f);
         g.DrawLine(crossPen, junctionX - 5, junctionY, junctionX + 5, junctionY);
         g.DrawLine(crossPen, junctionX, junctionY - 5, junctionX, junctionY + 5);
     }
@@ -1506,6 +1534,7 @@ public class MainForm : Form
     {
         if (_cfg.TemporaryDisabledUntil <= DateTime.Now) { RestoreFromPause(); return; }
         FinishNoticeImmediately();
+        _pendingRules.Clear();
         // 折叠/画布状态会改窗口尺寸，先回到基准位置再隐藏
         if (_avoidCompact || _avoidCanvasActive)
         {

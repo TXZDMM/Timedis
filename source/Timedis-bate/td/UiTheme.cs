@@ -79,25 +79,23 @@ public static class UiTheme
         return false;
     }
 
-    /// <summary>递归把整棵控件树套到目标调色板上，替换原先写死的白色底块</summary>
+    /// <summary>递归把整棵控件树套到目标调色板上：先处理子控件，最后按控件类型给自身着色</summary>
     public static void Apply(Control root, Palette p)
     {
         if (root == null) return;
         Current = p;
-        root.BackColor = p.Back;
-        root.ForeColor = p.Fore;
-        foreach (Control c in root.Controls)
-        {
-            StyleControl(c, p);
-            Apply(c, p);
-        }
+        foreach (Control c in root.Controls) Apply(c, p);
+        StyleControl(root, p);
     }
 
-    /// <summary>控件启用/禁用状态变化后，按当前调色板重新上色</summary>
+    /// <summary>控件启用/禁用状态变化后，按当前调色板递归重刷该控件及其子树</summary>
     public static void Restyle(Control c)
     {
-        if (c != null) StyleControl(c, Current);
+        if (c != null) Apply(c, Current);
     }
+
+    private static bool IsSoftColor(Color c)
+        => c == Color.Gray || c == Color.Empty || c == Palette.Light.ForeSoft || c == Palette.Dark.ForeSoft;
 
     private static void StyleControl(Control c, Palette p)
     {
@@ -121,12 +119,13 @@ public static class UiTheme
                 break;
             case LinkLabel ll:
                 ll.BackColor = Color.Transparent;
+                ll.ForeColor = p.Fore;
                 ll.LinkColor = p.Accent;
                 ll.VisitedLinkColor = p.Accent;
                 break;
             case Label lb:
                 lb.BackColor = Color.Transparent;
-                if (lb.ForeColor == Color.Gray || lb.ForeColor == Color.Empty) lb.ForeColor = p.ForeSoft;
+                lb.ForeColor = IsSoftColor(lb.ForeColor) ? p.ForeSoft : p.Fore;
                 break;
             case ComboBox cb:
                 cb.BackColor = cb.Enabled ? p.Surface : p.Back;
@@ -163,6 +162,7 @@ public static class UiTheme
                 break;
             case TrackBar tb:
                 tb.BackColor = p.Surface;
+                tb.ForeColor = p.Fore;
                 break;
             case Button b:
                 b.FlatStyle = FlatStyle.Flat;
@@ -189,6 +189,10 @@ public static class UiTheme
                 grid.ColumnHeadersDefaultCellStyle.ForeColor = p.Fore;
                 grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = p.Surface;
                 grid.EnableHeadersVisualStyles = false;
+                break;
+            default:
+                c.BackColor = p.Back;
+                c.ForeColor = p.Fore;
                 break;
         }
     }

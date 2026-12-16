@@ -1,4 +1,4 @@
-# Timedis 课堂时钟
+# Timedis-bate 课堂时钟
 
 教学场景轻量级桌面时钟：支持定时提醒、外观自定义、四角定位、鼠标穿透/躲避、命令行控制与便携配置。
 
@@ -10,26 +10,26 @@
 | `timedis.csproj` | 项目文件（TargetFrameworks=net40;net45;net46;net47;net48） |
 | `app.manifest` | 应用清单（系统级 DPI 感知、asInvoker） |
 | `README.md` | 本文档 |
-| `data time\set setting.json` | 运行设置 + 时钟提醒条目（首次运行自动生成） |
-| `data time\log.txt` / `log.old.txt` | 运行日志与上一轮日志（超过阈值自动改名轮转） |
+| `data time-bate\set setting.json` | 运行设置 + 时钟提醒条目（首次运行自动生成） |
+| `data time-bate\log.txt` / `log.old.txt` | 运行日志与上一轮日志（超过阈值自动改名轮转） |
 
 **发行版**：由上级目录的 `build.ps1` 一次编译五个框架，产物按 `release\` 的命名规则落盘。单目标调试可用 `dotnet build -c Release -f net48`。
 
 ## 二、快速使用
 
 ```
-timedis                  直接启动时钟（无参数就是开界面，不做任何终端推断）
-timedis shell            进入交互式命令行（-i / --interactive 同义）
-timedis exit             退出正在运行的时钟（旧写法 -exit / -e 仍兼容）
-timedis -help / -h       查看命令行帮助
-timedis setting          打开设置（旧写法 -settings / -s 仍兼容）
-timedis install-path     手动把程序目录加入当前用户 PATH（需自行执行，程序不会偷偷改）
-timedis uninstall-path   从 PATH 中移除程序目录
+timedis2                直接启动时钟（无参数就是开界面，不做任何终端推断）
+timedis2 shell            进入交互式命令行（-i / --interactive 同义）
+timedis2 exit             退出正在运行的时钟（旧写法 -exit / -e 仍兼容）
+timedis2 -help / -h       查看命令行帮助
+timedis2 setting          打开设置（旧写法 -settings / -s 仍兼容）
+timedis2 install-path     手动把程序目录加入当前用户 PATH（需自行执行，程序不会偷偷改）
+timedis2 uninstall-path   从 PATH 中移除程序目录
 ```
 
 > 程序**首次运行（无配置文件）默认不穿透**，可直接用鼠标左键拖动时钟、右键呼出菜单与设置。
 > 鼠标穿透和鼠标躲避互斥。穿透状态下鼠标无法操作时钟，请用命令行控制：
-> `timedis setting` 打开设置面板、`timedis -pierce off` 临时关闭穿透。
+> `timedis2 setting` 打开设置面板、`timedis2 -pierce off` 临时关闭穿透。
 
 ## 三、命令行控制一览
 
@@ -57,11 +57,11 @@ timedis uninstall-path   从 PATH 中移除程序目录
 
 - **左键拖动**：移动窗口，靠近屏幕边缘自动吸附（20px），松手后坐标自动保存
 - **右键菜单**：鼠标穿透、鼠标躲避、设置、临时关闭十分钟、临时关闭一百二十分钟、当天关闭
-- **鼠标躲避**：时间主体顺滑折叠为可操作黑色方块；延迟与块大小可在设置中调整
+- **鼠标躲避**：时间主体折叠为可操作的小方块，背景色跟随时钟设置；延迟与块大小可在设置中调整
 
 ## 五、设置面板
 
-右键菜单或 `timedis setting` 打开，所有修改**实时生效并自动保存**，关闭无需确认。
+右键菜单或 `timedis2 setting` 打开，所有修改**实时生效并自动保存**，关闭无需确认。
 
 - **外观**：字体、字号、字重、描边、背景、窗口透明度/缩放/尺寸（文字颜色统一由外观项控制，提醒不再单独配色）
 - **位置**：多屏选择、四角一键定位、坐标微调；时钟文字与年月日文字各自独立对齐（左/居中/右）
@@ -73,7 +73,7 @@ timedis uninstall-path   从 PATH 中移除程序目录
 - 拉出与收回使用同一条缓动曲线，不是瞬间消失
 - 同一分钟内的多条提醒会排队依次播放
 - 提醒带 10 分钟宽限：程序未运行、电脑休眠导致跨过设定分钟，重新醒来后仍会补响一次（当天不重复）
-- 提醒显示时长范围 1~60 秒，填 0 会被纠正为 1 秒
+- 提醒显示时长范围 1~3600 秒，填 0 会被纠正为 1 秒
 - 提醒时间用「时 / 分」两个 24 小时制数字框填写（0-23 时、0-59 分），下方实时显示「将于 07:30 提醒」
 - 自定义窗口宽高是**下限**：字号变大时窗口自动跟着长，文字始终居中，不需要手动点「重置」
 
@@ -81,7 +81,7 @@ timedis uninstall-path   从 PATH 中移除程序目录
 
 ## 六、退出与自保护
 
-使用命令行 `timedis exit` / `-e` 退出。
+使用命令行 `timedis2 exit` / `-e` 退出。
 
 以下方式全部被拦截：Alt+F4、任务栏右键关闭、系统 `WM_CLOSE`、`WM_SYSCOMMAND(SC_CLOSE)`。
 
@@ -97,11 +97,12 @@ timedis uninstall-path   从 PATH 中移除程序目录
 
 ## 八、配置与数据（便携设计）
 
-- 配置固定存放在 **exe 同目录** 的 `data time\` 中，绿色便携、可整体拷走，不写 `%LOCALAPPDATA%`
-- 启动时对 `data time` 做一次真实写探测；目录不可写（如放在 `Program Files`）会弹一次明确提示，告知改放到可写目录，而不是静默丢配置
+- 配置固定存放在 **exe 同目录** 的 `data time-bate\` 中，绿色便携、可整体拷走，不写 `%LOCALAPPDATA%`；标准版使用 `data time\`，两版配置互不覆盖
+- 启动时对 `data time-bate` 做一次真实写探测；目录不可写（如放在 `Program Files`）会弹一次明确提示，告知改放到可写目录，而不是静默丢配置
 - 配置保存采用**原子替换**（临时文件 + File.Replace），避免断电/崩溃留下半截 JSON
 - 配置损坏时先隔离为 `set setting.json.corrupt-<时间戳>`，再尝试从 `.bak` 恢复，最后才用默认值重建（不再直接覆盖）
 - 旧版本的 `clock.json` 会在首次启动时并入主配置并改名为 `clock.json.bak`，不再双写两份数据
+- 旧版共用目录 `data time\` 中确属贝塔版的配置会在首次启动时复制到 `data time-bate\`，旧目录保持不动，不影响标准版
 - 日志 `log.txt` 超过阈值后改名为 `log.old.txt`，不会无限增长
 
 ## 九、技术要点
@@ -116,7 +117,7 @@ timedis uninstall-path   从 PATH 中移除程序目录
 - 可选 OLED 防烧屏微偏移（默认关闭）：显示内容 ±1/±2px 随机漂移，默认 60 秒一次，拉出/收回等动效期间自动暂停；LCD 屏幕无需开启
 - 可选 HTTP Date 授时，仅调整应用内显示/提醒时间，不修改 Windows 系统时钟；显式启用 TLS 1.2/1.3，HEAD 失败自动回退 GET；默认源 `https://cn.bing.com`，失败再依次尝试百度、微软，全部失败才回退系统时间（10 分钟后重试），设置页显示「用的哪个源、偏差多少」
 - 配置 JSON 采用内置轻量序列化（`Json.cs`），按括号深度解析提醒数组，提醒文本中出现 `{ } [ ]` 也不会丢条目；控制字符按 `\n` / `\uXXXX` 转义，粘贴来的特殊文本不会写坏配置
-- 应用清单声明**系统级 DPI 感知**（`dpiAware=true`），高分屏下文字不发虚
+- 应用清单声明**系统级 DPI 感知**（`dpiAware=true`）；设置窗与规则编辑窗启用 DPI 自动缩放，高分屏下布局与文字同步适配
 
 ## 十、兼容性
 
@@ -129,4 +130,4 @@ timedis uninstall-path   从 PATH 中移除程序目录
 powershell -ExecutionPolicy Bypass -File ..\build.ps1
 ```
 
-`build.ps1` 依次编译 net40/45/46/47/48，每个框架输出 `timedis.exe` 与配套 `.exe.config`。运行时配置在 exe 同级 `data time\`，不进仓库。
+`build.ps1` 依次编译 net40/45/46/47/48，每个框架输出 `timedis2.exe` 与配套 `.exe.config`。运行时配置在 exe 同级 `data time-bate\`，不进仓库。

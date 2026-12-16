@@ -88,7 +88,8 @@ public class SettingsForm : Form
         MinimumSize = new Size(1096, 432);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScroll = false;
-        AutoScaleMode = AutoScaleMode.None;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1080, 384);
         TopMost = true;
         Font = new Font("Microsoft YaHei UI", 9f);
@@ -368,7 +369,7 @@ public class SettingsForm : Form
     private void ConfirmUninstall()
     {
         var result = MessageBox.Show(this,
-            "卸载会删除程序本身、设置和开机自启项，确定继续吗？",
+            "卸载会删除本版本 Timedis 的程序文件（包括同目录的各框架变体）、设置和开机自启项，确定继续吗？",
             "卸载", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
         if (result != DialogResult.Yes) return;
         try
@@ -615,6 +616,7 @@ public class SettingsForm : Form
             }
             // 穿透与躲避互斥：界面上直接禁用，而不是加载时静默改配置
             _avoidCk.Enabled = !_pierceCk.Checked;
+            if (_avoidSizeNum != null) _avoidSizeNum.Enabled = _cfg.MouseAvoidance && !_pierceCk.Checked;
             _main.ApplyPierce(_pierceCk.Checked);
         };
         _avoidCk = AddCheck(interaction, "鼠标躲避", x + 180, y);
@@ -871,12 +873,7 @@ public class SettingsForm : Form
         if (_tabs == null || _tabs.TabPages.Count == 0) return;
         int need = 0;
         foreach (TabPage page in _tabs.TabPages)
-        {
-            int h = ContentBottom(page, 0);
-            // 时钟页用 Dock 表格分区，内容底边会被压缩：给一个下限，避免表格与按钮互相压住
-            if (page.Text == "时钟") h = Math.Max(h, 288);
-            need = Math.Max(need, h);
-        }
+            need = Math.Max(need, MeasurePageHeight(page));
         if (need <= 0) return;
         int tabH = need + 28;
         int totalH = tabH + 48 + 12;
@@ -887,16 +884,16 @@ public class SettingsForm : Form
         MinimumSize = new Size(1096, totalH + 40);
     }
 
-    private static int ContentBottom(Control parent, int offsetY)
+    /// <summary>按页面实际内容测量高度；Dock=Fill 的表格/日志框不能拿自身高度反推内容高度</summary>
+    private int MeasurePageHeight(TabPage page)
     {
-        int max = 0;
-        foreach (Control c in parent.Controls)
-        {
-            int top = offsetY + c.Top;
-            max = Math.Max(max, top + c.Height);
-            if (c.HasChildren) max = Math.Max(max, ContentBottom(c, top));
-        }
-        return max;
+        if (page.Text == "时钟" || page.Text == "日志") return 288;
+        var groups = _layoutGroups.Where(g => g.Parent == page).ToList();
+        if (groups.Count > 0) return groups.Max(g => g.Bottom) + 8;
+        int bottom = 0;
+        foreach (Control c in page.Controls)
+            if (c.Visible) bottom = Math.Max(bottom, c.Bottom);
+        return Math.Max(48, bottom + 8);
     }
 
     /// <summary>统一浅色扁平视觉：浅灰底配白色分组与输入框，边框、文字对比明确…</summary>
@@ -1140,6 +1137,7 @@ public class SettingsForm : Form
             _weekCk.Checked = _cfg.ShowWeekday;
             _offscreenCk.Checked = _cfg.AllowOffscreenText;
             _avoidSizeNum.Value = JsonMini.Clamp(_cfg.MouseAvoidanceTileSize, 28, 140);
+            _avoidSizeNum.Enabled = _cfg.MouseAvoidance && !_pierceCk.Checked;
             _clockAlignCombo.SelectedIndex = (int)_cfg.ClockTextAlign;
             _dateAlignCombo.SelectedIndex = (int)_cfg.DateTextAlign;
             _multipleCk.Checked = _cfg.AllowMultipleInstances;
