@@ -104,10 +104,13 @@ internal static class Beta
                && rect.Right >= wa.Right - 2 && rect.Bottom >= wa.Bottom - 2;
     }
 
-    /// <summary>按像素宽度把文本拆成多行：中文可逐字断，英文单词尽量整体换行不拆开</summary>
-    public static List<string> WrapLines(Graphics g, string text, Font font, float maxWidth)
+    /// <summary>按像素宽度把文本拆成多行：中文可逐字断，英文单词尽量整体换行不拆开；超过 maxLines 时提前停止并标记 truncated</summary>
+    public static List<string> WrapLines(Graphics g, string text, Font font, float maxWidth,
+        int maxLines, out bool truncated)
     {
         var lines = new List<string>();
+        truncated = false;
+        if (maxLines < 1) maxLines = 1;
         if (string.IsNullOrEmpty(text) || maxWidth <= 0)
         {
             if (text != null) lines.Add(text);
@@ -117,6 +120,7 @@ internal static class Beta
         int pos = 0, n = text.Length;
         while (pos < n)
         {
+            if (lines.Count >= maxLines) { truncated = true; break; }
             int nl = text.IndexOf('\n', pos);
             int lineEnd = nl < 0 ? n : nl;
             if (pos == lineEnd)
@@ -128,6 +132,7 @@ internal static class Beta
             int p = pos;
             while (p < lineEnd)
             {
+                if (lines.Count >= maxLines) { truncated = true; break; }
                 int lo = 1, hi = lineEnd - p, best = 0;
                 while (lo <= hi)
                 {
@@ -162,6 +167,7 @@ internal static class Beta
                 p += take;
                 while (p < lineEnd && text[p] == ' ') p++;
             }
+            if (truncated) break;
             if (nl < 0) break;
             pos = nl + 1;
         }

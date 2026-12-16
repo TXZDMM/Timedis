@@ -32,12 +32,25 @@ public static class CommandClient
     public static readonly string CmdMessageName = "TimedisCommandMessage_" + InstanceKey;
     private static uint? _msgId;
 
+    private const string ProductId = "Timedis-bate";
+
     private static string CreateInstanceKey()
     {
-        string path;
-        try { path = Process.GetCurrentProcess().MainModule?.FileName ?? AppDomain.CurrentDomain.BaseDirectory; }
-        catch { path = AppDomain.CurrentDomain.BaseDirectory; }
-        byte[] bytes = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
+        // 同一目录下的五个框架变体属于同一产品：共用实例键，命令行/互斥锁才能互通
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        try
+        {
+            string? exe = Process.GetCurrentProcess().MainModule?.FileName;
+            if (!string.IsNullOrEmpty(exe))
+                dir = Path.GetDirectoryName(exe) ?? dir;
+        }
+        catch { }
+        string normalized;
+        try { normalized = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+        catch { normalized = dir; }
+        string key = ProductId + "|" + normalized.ToUpperInvariant();
+        using var sha = SHA256.Create();
+        byte[] bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(key));
         return BitConverter.ToString(bytes, 0, 6).Replace("-", "");
     }
 
@@ -69,7 +82,7 @@ public static class CommandClient
             {
                 var sb = new StringBuilder(len + 1);
                 Native.GetWindowText(h, sb, sb.Capacity);
-                if (sb.ToString() == WindowTitle && IsSameExecutable(pid))
+                if (sb.ToString() == WindowTitle && IsSameProduct(pid))
                 {
                     found = h;
                     return false;
@@ -80,17 +93,28 @@ public static class CommandClient
         return found;
     }
 
-    /// <summary>发送方与目标必须是同一个可执行文件，避免同名程序互相干扰</summary>
-    private static bool IsSameExecutable(uint pid)
+    /// <summary>发送方与目标必须是同一目录下的 Timedis-bate 产品变体，避免同名程序互相干扰</summary>
+    private static bool IsSameProduct(uint pid)
     {
         try
         {
             using var p = Process.GetProcessById((int)pid);
-            // 只比完整 exe 路径：不依赖进程名，改名（含 Timedis-bate 的…
             string? target = p.MainModule?.FileName;
             string? self = Process.GetCurrentProcess().MainModule?.FileName;
             if (target == null || self == null) return false;
-            return string.Equals(Path.GetFullPath(target), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase);
+            string targetFull = Path.GetFullPath(target);
+            string selfFull = Path.GetFullPath(self);
+            if (string.Equals(targetFull, selfFull, StringComparison.OrdinalIgnoreCase)) return true;
+            string? targetDir = Path.GetDirectoryName(targetFull);
+            string? selfDir = Path.GetDirectoryName(selfFull);
+            if (!string.Equals(targetDir?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                selfDir?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                StringComparison.OrdinalIgnoreCase))
+                return false;
+            string name = Path.GetFileName(targetFull);
+            return name.Equals("timedis2.exe", StringComparison.OrdinalIgnoreCase)
+                || (name.StartsWith("timedis-bate v", StringComparison.OrdinalIgnoreCase)
+                    && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
         }
         catch
         {

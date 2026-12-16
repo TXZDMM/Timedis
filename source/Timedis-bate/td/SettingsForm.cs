@@ -1033,6 +1033,16 @@ public class SettingsForm : Form
             if (kv.Value.Bottom + 8 > kv.Key.Height) kv.Key.Height = kv.Value.Bottom + 8;
     }
 
+    /// <summary>当前 DPI 相对 96 DPI 的缩放比；布局常量必须一起缩放，否则高 DPI 下窗口高度会被算小</summary>
+    private float UiScale()
+    {
+        SizeF current = CurrentAutoScaleDimensions;
+        if (current.Width <= 0) return 1f;
+        return current.Width / 96f;
+    }
+
+    private int Scaled(int px) => (int)Math.Round(px * UiScale());
+
     /// <summary>单组页面（位置/扩展）内容很少时会变成「一张小卡片漂在空白页里」…</summary>
     private void FitWindowToContent()
     {
@@ -1041,22 +1051,23 @@ public class SettingsForm : Form
         foreach (TabPage page in _tabs.TabPages)
             need = Math.Max(need, MeasurePageHeight(page));
         if (need <= 0) return;
-        int tabH = need + 28;
-        int totalH = tabH + 48 + 12;
-        if (Math.Abs(ClientSize.Height - totalH) <= 2) return;
-        ClientSize = new Size(ClientSize.Width, totalH);
-        MinimumSize = new Size(1096, totalH + 40);
+        int tabH = need + Scaled(28);
+        int totalH = tabH + Scaled(48) + Scaled(12);
+        if (Math.Abs(ClientSize.Height - totalH) > 2)
+            ClientSize = new Size(ClientSize.Width, totalH);
+        MinimumSize = new Size(Scaled(1096), totalH + Scaled(40));
     }
 
     /// <summary>按页面实际内容测量高度；Dock=Fill 的表格/日志框不能拿自身高度反推内容高度</summary>
     private int MeasurePageHeight(TabPage page)
     {
-        if (page.Text == "时钟" || page.Text == "日志") return 288;
+        if (page.Text == "时钟" || page.Text == "日志") return Scaled(288);
         var body = page.Controls.OfType<Panel>().FirstOrDefault(
             p => p.Dock == DockStyle.Fill && p.Controls.OfType<TableLayoutPanel>().Any());
         if (body != null)
         {
-            int total = body.Padding.Top + body.Padding.Bottom + 4;
+            int extra = Scaled(4);
+            int total = body.Padding.Top + body.Padding.Bottom + extra;
             foreach (TableLayoutPanel tlp in body.Controls.OfType<TableLayoutPanel>())
             {
                 int groupMax = 0;
@@ -1064,17 +1075,17 @@ public class SettingsForm : Form
                 {
                     int gh = g.Height;
                     if (_groupContent.TryGetValue(g, out FlowLayoutPanel? content))
-                        gh = Math.Max(gh, content.Bottom + 8);
+                        gh = Math.Max(gh, content.Bottom + Scaled(8));
                     groupMax = Math.Max(groupMax, gh);
                 }
                 total += Math.Max(groupMax, tlp.Height) + tlp.Margin.Top + tlp.Margin.Bottom;
             }
-            return total + 4;
+            return total + extra;
         }
         int bottom = 0;
         foreach (Control c in page.Controls)
             if (c.Visible) bottom = Math.Max(bottom, c.Bottom);
-        return Math.Max(48, bottom + 8);
+        return Math.Max(Scaled(48), bottom + Scaled(8));
     }
 
     private void StretchGroupsToPage()
@@ -1337,7 +1348,7 @@ public class SettingsForm : Form
 
     private void SyncPosDisplay()
     {
-        if (_loading) return;
+        if (_loading || _xNum.ContainsFocus || _yNum.ContainsFocus) return;
         _loading = true;
         try
         {

@@ -58,6 +58,7 @@ public class MainForm : Form
     private bool _avoidCompact;
     private bool _avoidRearmPending;
     private bool _pauseHidden;
+    private bool _pauseTestVisible;
     private ToolStripMenuItem? _resumeItem;
     private bool _avoidUnfolding;
     private float _avoidProgress;
@@ -902,6 +903,14 @@ public class MainForm : Form
             Show();
             ConfigStore.Log("全屏遮挡时到点，临时显示时钟");
         }
+        // 临时关闭期间点“测试”：临时显示时钟让用户看到提醒，结束后再隐藏回去
+        if (isTest && _pauseHidden)
+        {
+            _pauseTestVisible = true;
+            if (!Visible) Show();
+            EnsureTopmost();
+            ConfigStore.Log("临时关闭期间测试提醒，临时显示时钟");
+        }
         RestoreFromAvoidance();
         _noticeBaseWidth = Width;
         _noticeBaseHeight = Height;
@@ -956,12 +965,21 @@ public class MainForm : Form
             DisposeBannerWindow();
             // 上下拉出：窗口纵向扩展，面板贴在时钟上方或下方
             int contentW = Math.Max(1, baseW - _pad * 2 - _cfg.OutlineWidth * 2);
-            int maxPanelH = Math.Max(40, workingArea.Height - baseH - 16);
+            int roomAbove = Math.Max(0, _baseLocation.Y - workingArea.Top);
+            int roomBelow = Math.Max(0, workingArea.Bottom - (_baseLocation.Y + baseH));
+            NoticeDirection dir = _noticeDir;
+            if (dir == NoticeDirection.Up && roomAbove < 40 && roomBelow > roomAbove) dir = NoticeDirection.Down;
+            else if (dir == NoticeDirection.Down && roomBelow < 40 && roomAbove > roomBelow) dir = NoticeDirection.Up;
+            _noticeDir = dir;
+            int room = dir == NoticeDirection.Up ? roomAbove : roomBelow;
+            // 不影响时钟本体的前提下，按所选方向的实际剩余空间限制面板高度，避免被屏幕边缘裁掉
+            int maxPanelH = Math.Max(1, Math.Min(room, workingArea.Height - baseH - 16));
+            int minPanelH = Math.Min(40, maxPanelH);
             int panelH;
             if (_cfg.WrapText)
             {
                 panelH = PrepareWrappedNotice(rule.Text ?? "", contentW, maxPanelH);
-                panelH = JsonMini.Clamp(panelH, 40, maxPanelH);
+                panelH = JsonMini.Clamp(panelH, minPanelH, maxPanelH);
             }
             else
             {
@@ -969,16 +987,16 @@ public class MainForm : Form
                 SizeF sz = _measureGfx.MeasureString(rule.Text, _noticeFont, PointF.Empty, StringFormat.GenericTypographic);
                 CacheSingleNoticeLine(rule.Text ?? "", sz);
                 panelH = (int)Math.Ceiling(sz.Height) + _pad * 2 + _cfg.OutlineWidth * 2;
-                panelH = JsonMini.Clamp(panelH, 40, maxPanelH);
+                panelH = JsonMini.Clamp(panelH, minPanelH, maxPanelH);
             }
             _noticePanelWidth = baseW;
             _noticePanelHeight = panelH;
             _noticeFromLeft = false;
             _noticeClockOffset = 0;
-            int y = _noticeDir == NoticeDirection.Up
+            int y = dir == NoticeDirection.Up
                 ? _baseLocation.Y - _noticePanelHeight
                 : _baseLocation.Y;
-            _noticeClockOffsetY = _noticeDir == NoticeDirection.Up ? _noticePanelHeight : 0;
+            _noticeClockOffsetY = dir == NoticeDirection.Up ? _noticePanelHeight : 0;
             Bounds = new Rectangle(new Point(_baseLocation.X, y), new Size(baseW, baseH + _noticePanelHeight));
         }
         else
@@ -1076,6 +1094,11 @@ public class MainForm : Form
             // 仍在独占全屏里：提醒结束后重新隐藏，避免又挡住播放/游戏画面
             if (_layerFullscreenActive && _cfg.HideInFullscreen) { _layerHidden = true; Hide(); }
         }
+        if (_pauseTestVisible)
+        {
+            _pauseTestVisible = false;
+            if (_pauseHidden && _cfg.TemporaryDisabledUntil > DateTime.Now && Visible) Hide();
+        }
         bool isTest = _noticeIsTest;
         _noticeIsTest = false;
         if (interrupted)
@@ -1137,26 +1160,40 @@ public class MainForm : Form
         _forceRedraw = true;
     }
 
-    /// <summary>提醒文字超出可用宽度时逐级缩小字号（最低 40%）；极窄空间也会返回最小候选</summary>
+    /// <summary>提醒文字超出可用宽度时逐级缩小字号（最低 40%）；先用最小字号探测，极长文本不再重复测 12 次</summary>
     private Font FitNoticeFont(string text, float maxContentWidth)
     {
         if (maxContentWidth <= 0) return _font;
         SizeF sz = _measureGfx.MeasureString(text, _font, PointF.Empty, StringFormat.GenericTypographic);
         if (sz.Width <= maxContentWidth) return _font;
-        Font smallest = _font;
-        for (float scale = 0.95f; scale > 0.399f; scale -= 0.05f)
+
+        const int count = 12; // 0.95, 0.90 ... 0.40
+        var minFont = new Font(_font.FontFamily, _font.Size * 0.40f, _font.Style, GraphicsUnit.Pixel);
+        SizeF minSz = _measureGfx.MeasureString(text, minFont, PointF.Empty, StringFormat.GenericTypographic);
+        if (minSz.Width > maxContentWidth) return minFont;
+        minFont.Dispose();
+
+        int lo = 0, hi = count - 1;
+        Font? bestFit = null;
+        while (lo <= hi)
         {
+            int mid = (lo + hi) / 2;
+            float scale = 0.95f - 0.05f * mid;
             var candidate = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
-            sz = _measureGfx.MeasureString(text, candidate, PointF.Empty, StringFormat.GenericTypographic);
-            if (sz.Width <= maxContentWidth)
+            SizeF measured = _measureGfx.MeasureString(text, candidate, PointF.Empty, StringFormat.GenericTypographic);
+            if (measured.Width <= maxContentWidth)
             {
-                if (smallest != _font) smallest.Dispose();
-                return candidate;
+                bestFit?.Dispose();
+                bestFit = candidate;
+                hi = mid - 1;
             }
-            if (smallest != _font) smallest.Dispose();
-            smallest = candidate;
+            else
+            {
+                candidate.Dispose();
+                lo = mid + 1;
+            }
         }
-        return smallest;
+        return bestFit ?? new Font(_font.FontFamily, _font.Size * 0.40f, _font.Style, GraphicsUnit.Pixel);
     }
 
     private BannerWindow EnsureBannerWindow()
@@ -1193,30 +1230,30 @@ public class MainForm : Form
     {
         SetNoticeFont(_font);
         var format = StringFormat.GenericTypographic;
-        var lines = Beta.WrapLines(_measureGfx, text, _noticeFont, Math.Max(1, maxWidth));
-        int lineH = (int)Math.Ceiling(_noticeFont.GetHeight()) + 4;
-        int totalH = lines.Count * lineH + _pad * 2 + _cfg.OutlineWidth * 2;
-        if (totalH > maxHeight)
+        var lines = WrapForHeight(_font, text, maxWidth, maxHeight, out int lineH, out int totalH, out bool truncated);
+        if (truncated || totalH > maxHeight)
         {
             float baseSize = _font.Size;
             Font? fallback = null;
             List<string>? fallbackLines = null;
+            bool fallbackTruncated = false;
             int fallbackLineH = lineH, fallbackTotal = totalH;
+            Font? fitted = null;
             for (float scale = 0.9f; scale >= 0.249f; scale -= 0.08f)
             {
                 float px = Math.Max(8f, baseSize * scale);
                 var candidate = new Font(_font.FontFamily, px, _font.Style, GraphicsUnit.Pixel);
-                var candidateLines = Beta.WrapLines(_measureGfx, text, candidate, Math.Max(1, maxWidth));
-                int candidateLineH = (int)Math.Ceiling(candidate.GetHeight()) + 4;
-                int candidateTotal = candidateLines.Count * candidateLineH + _pad * 2 + _cfg.OutlineWidth * 2;
-                if (candidateTotal <= maxHeight)
+                var candidateLines = WrapForHeight(candidate, text, maxWidth, maxHeight,
+                    out int candidateLineH, out int candidateTotal, out bool candidateTruncated);
+                if (!candidateTruncated && candidateTotal <= maxHeight)
                 {
                     fallback?.Dispose();
-                    SetNoticeFont(candidate);
+                    fallback = null;
+                    fitted = candidate;
                     lines = candidateLines;
                     lineH = candidateLineH;
                     totalH = candidateTotal;
-                    fallback = null;
+                    truncated = false;
                     break;
                 }
                 fallback?.Dispose();
@@ -1224,21 +1261,68 @@ public class MainForm : Form
                 fallbackLines = candidateLines;
                 fallbackLineH = candidateLineH;
                 fallbackTotal = candidateTotal;
+                fallbackTruncated = candidateTruncated;
             }
-            if (fallback != null)
+            if (fitted != null)
             {
-                // 极长文本缩到最小字号仍超高时，使用最小字号尽量减少裁切
+                SetNoticeFont(fitted);
+            }
+            else if (fallback != null)
+            {
+                // 极长文本缩到最小字号仍放不下时，只保留可见行并在末行加省略号，避免每帧绘制大量屏外文字
                 SetNoticeFont(fallback);
                 lines = fallbackLines ?? new List<string> { text ?? "" };
                 lineH = fallbackLineH;
                 totalH = fallbackTotal;
+                truncated = fallbackTruncated;
             }
         }
+        if (truncated && lines.Count > 0)
+            AppendEllipsisToLastLine(lines, Math.Max(1, maxWidth), _noticeFont, format);
         _noticeWrappedLines = lines;
         _noticeLineWidths = new List<float>(lines.Count);
         foreach (string line in lines)
             _noticeLineWidths.Add(_measureGfx.MeasureString(line, _noticeFont, PointF.Empty, format).Width);
         return totalH;
+    }
+
+    /// <summary>按给定字号试排：只计算到能放进 maxHeight 的可见行数，超长文本提前停止</summary>
+    private List<string> WrapForHeight(Font font, string text, int maxWidth, int maxHeight,
+        out int lineH, out int totalH, out bool truncated)
+    {
+        lineH = (int)Math.Ceiling(font.GetHeight()) + 4;
+        int chrome = _pad * 2 + _cfg.OutlineWidth * 2;
+        int contentBudget = Math.Max(1, maxHeight - chrome);
+        int maxLines = Math.Max(1, contentBudget / Math.Max(1, lineH));
+        var lines = Beta.WrapLines(_measureGfx, text, font, Math.Max(1, maxWidth), maxLines, out truncated);
+        totalH = lines.Count * lineH + chrome;
+        return lines;
+    }
+
+    private void AppendEllipsisToLastLine(List<string> lines, int maxWidth, Font font, StringFormat format)
+    {
+        const string ellipsis = "…";
+        int index = lines.Count - 1;
+        string last = lines[index] ?? "";
+        if (last.Length == 0) { lines[index] = ellipsis; return; }
+        if (_measureGfx.MeasureString(last + ellipsis, font, PointF.Empty, format).Width <= maxWidth)
+        {
+            lines[index] = last + ellipsis;
+            return;
+        }
+        int lo = 0, hi = last.Length - 1, best = 0;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) / 2;
+            string candidate = last.Substring(0, mid) + ellipsis;
+            if (_measureGfx.MeasureString(candidate, font, PointF.Empty, format).Width <= maxWidth)
+            {
+                best = mid;
+                lo = mid + 1;
+            }
+            else hi = mid - 1;
+        }
+        lines[index] = last.Substring(0, best) + ellipsis;
     }
 
     private void TestFirstClockRule()
@@ -1382,9 +1466,9 @@ public class MainForm : Form
     /// <summary>循环拉出收回：到点后重播同一条提醒（不重复计触发日期）</summary>
     private void CheckRepeatNotice()
     {
-        if (_pauseHidden) return;
+        if (_pauseHidden && !_repeatIsTest) return;
         DateTime now = GetDisplayNow();
-        if (_cfg.DisabledForDate.Date == now.Date || _cfg.TemporaryDisabledUntil > DateTime.Now || _cfg.TemporaryDisabledUntil > now)
+        if (!_pauseHidden && (_cfg.DisabledForDate.Date == now.Date || _cfg.TemporaryDisabledUntil > DateTime.Now || _cfg.TemporaryDisabledUntil > now))
         {
             _repeatNoticeAt = DateTime.MinValue;
             return;
@@ -1659,8 +1743,10 @@ public class MainForm : Form
         var rule = _activeClockRule;
         bool charByChar = rule?.CharByChar == true;
         int contentWidth = Math.Max(1, panel.Width - _pad * 2 - _cfg.OutlineWidth * 2);
+        // 裁剪区域应对应文字整体可绘制范围（含描边余量），不能用已减去描边的内容宽度
+        int clipBaseWidth = Math.Max(1, panel.Width - _pad * 2);
         int textClipWidth = charByChar
-            ? (int)Math.Round(contentWidth * Math.Min(1f, eased * 1.4f))
+            ? (int)Math.Round(clipBaseWidth * Math.Min(1f, eased * 1.4f))
             : panel.Width;
         var st = g.Save();
         if (charByChar && textClipWidth > 0)
@@ -2260,6 +2346,7 @@ public class MainForm : Form
     {
         bool was = _pauseHidden;
         _pauseHidden = false;
+        _pauseTestVisible = false;
         _cfg.TemporaryDisabledUntil = DateTime.MinValue;
         ConfigStore.Save(_cfg);
         if (_resumeItem != null) _resumeItem.Enabled = false;

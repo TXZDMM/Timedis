@@ -829,14 +829,14 @@ public class SettingsForm : Form
     private void LayoutGroups()
     {
         if (_tabs == null) return;
-        const int margin = 10, gap = 10;
+        int margin = Scaled(10), gap = Scaled(10), minColumn = Scaled(320);
         foreach (TabPage page in _tabs.TabPages)
         {
             var groups = _layoutGroups.Where(g => g.Parent == page).OrderBy(g => g.Left).ToList();
             if (groups.Count == 0) continue;
             int columns = groups.Count;
             int available = page.ClientSize.Width - margin * 2 - gap * (columns - 1);
-            if (available < 320 * columns) available = 320 * columns;
+            if (available < minColumn * columns) available = minColumn * columns;
             // 按原始宽度比例分配，保持各列内容的相对布局不被压扁
             int totalBase = 0;
             foreach (var g in groups) totalBase += Math.Max(1, _layoutBaseWidth.TryGetValue(g, out int bw) ? bw : g.Width);
@@ -844,7 +844,7 @@ public class SettingsForm : Form
             foreach (var g in groups)
             {
                 int baseW = Math.Max(1, _layoutBaseWidth.TryGetValue(g, out int bw) ? bw : g.Width);
-                int w = Math.Max(320, available * baseW / Math.Max(1, totalBase));
+                int w = Math.Max(minColumn, available * baseW / Math.Max(1, totalBase));
                 g.Left = left;
                 g.Width = w;
                 left += w + gap;
@@ -867,6 +867,16 @@ public class SettingsForm : Form
         }
     }
 
+    /// <summary>当前 DPI 相对 96 DPI 的缩放比；布局常量必须一起缩放，否则高 DPI 下窗口高度会被算小</summary>
+    private float UiScale()
+    {
+        SizeF current = CurrentAutoScaleDimensions;
+        if (current.Width <= 0) return 1f;
+        return current.Width / 96f;
+    }
+
+    private int Scaled(int px) => (int)Math.Round(px * UiScale());
+
     /// <summary>紧凑版：窗高收到内容实际底边，页签高度随内容走</summary>
     private void FitWindowToContent()
     {
@@ -875,25 +885,28 @@ public class SettingsForm : Form
         foreach (TabPage page in _tabs.TabPages)
             need = Math.Max(need, MeasurePageHeight(page));
         if (need <= 0) return;
-        int tabH = need + 28;
-        int totalH = tabH + 48 + 12;
-        if (Math.Abs(ClientSize.Height - totalH) <= 2) return;
-        _tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-        _tabs.Height = tabH;
-        ClientSize = new Size(ClientSize.Width, totalH);
-        MinimumSize = new Size(1096, totalH + 40);
+        int margin = Scaled(8);
+        int tabH = need + Scaled(28);
+        int totalH = tabH + Scaled(48) + Scaled(12);
+        if (Math.Abs(ClientSize.Height - totalH) > 2)
+            ClientSize = new Size(ClientSize.Width, totalH);
+        // 保持四边锚定，最大化/拉伸时页签跟随窗口；初始高度在这里显式收紧
+        _tabs.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        _tabs.Bounds = new Rectangle(margin, margin,
+            Math.Max(1, ClientSize.Width - margin * 2), tabH);
+        MinimumSize = new Size(Scaled(1096), totalH + Scaled(40));
     }
 
     /// <summary>按页面实际内容测量高度；Dock=Fill 的表格/日志框不能拿自身高度反推内容高度</summary>
     private int MeasurePageHeight(TabPage page)
     {
-        if (page.Text == "时钟" || page.Text == "日志") return 288;
+        if (page.Text == "时钟" || page.Text == "日志") return Scaled(288);
         var groups = _layoutGroups.Where(g => g.Parent == page).ToList();
-        if (groups.Count > 0) return groups.Max(g => g.Bottom) + 8;
+        if (groups.Count > 0) return groups.Max(g => g.Bottom) + Scaled(8);
         int bottom = 0;
         foreach (Control c in page.Controls)
             if (c.Visible) bottom = Math.Max(bottom, c.Bottom);
-        return Math.Max(48, bottom + 8);
+        return Math.Max(Scaled(48), bottom + Scaled(8));
     }
 
     /// <summary>统一浅色扁平视觉：浅灰底配白色分组与输入框，边框、文字对比明确…</summary>
@@ -1159,7 +1172,7 @@ public class SettingsForm : Form
     private void SyncPosDisplay()
     {
         // 用户正在输入坐标时不要被 300ms 定时器覆盖，否则键入的数字会被弹回当前位置
-        if (_loading || _xNum.Focused || _yNum.Focused) return;
+        if (_loading || _xNum.ContainsFocus || _yNum.ContainsFocus) return;
         _loading = true;
         try
         {

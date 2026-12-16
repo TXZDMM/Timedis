@@ -55,6 +55,7 @@ public class MainForm : Form
     private bool _avoidCompact;
     private bool _avoidRearmPending;
     private bool _pauseHidden;
+    private bool _pauseTestVisible;
     private ToolStripMenuItem? _resumeItem;
     private bool _avoidUnfolding;
     private float _avoidProgress;
@@ -565,6 +566,14 @@ public class MainForm : Form
 
     private void StartClockRule(ClockRule rule, bool isTest)
     {
+        // 临时关闭期间点“测试”：临时显示时钟让用户看到提醒，结束后再隐藏回去
+        if (isTest && _pauseHidden)
+        {
+            _pauseTestVisible = true;
+            if (!Visible) Show();
+            EnsureTopmost();
+            ConfigStore.Log("临时关闭期间测试提醒，临时显示时钟");
+        }
         RestoreFromAvoidance();
         _noticeBaseWidth = Width;
         _noticeBaseHeight = Height;
@@ -634,6 +643,11 @@ public class MainForm : Form
         }
         if (!_avoidCanvasActive && !_avoidCompact && !_cfg.MouseAvoidance) _motionTimer.Stop();
         UpdateTickInterval();
+        if (_pauseTestVisible)
+        {
+            _pauseTestVisible = false;
+            if (_pauseHidden && _cfg.TemporaryDisabledUntil > DateTime.Now && Visible) Hide();
+        }
     }
 
     /// <summary>收起面板：与拉出相同的缓动反向播放，不再瞬间跳回</summary>
@@ -659,26 +673,40 @@ public class MainForm : Form
         _forceRedraw = true;
     }
 
-    /// <summary>提醒文字超出可用宽度时逐级缩小字号（最低 70%）</summary>
+    /// <summary>提醒文字超出可用宽度时逐级缩小字号（最低 40%）；先用最小字号探测，极长文本不再重复测 12 次</summary>
     private Font FitNoticeFont(string text, float maxContentWidth)
     {
         if (maxContentWidth <= 0) return _font;
         SizeF sz = _measureGfx.MeasureString(text, _font, PointF.Empty, StringFormat.GenericTypographic);
         if (sz.Width <= maxContentWidth) return _font;
-        Font smallest = _font;
-        for (float scale = 0.95f; scale > 0.399f; scale -= 0.05f)
+
+        const int count = 12; // 0.95, 0.90 ... 0.40
+        var minFont = new Font(_font.FontFamily, _font.Size * 0.40f, _font.Style, GraphicsUnit.Pixel);
+        SizeF minSz = _measureGfx.MeasureString(text, minFont, PointF.Empty, StringFormat.GenericTypographic);
+        if (minSz.Width > maxContentWidth) return minFont;
+        minFont.Dispose();
+
+        int lo = 0, hi = count - 1;
+        Font? bestFit = null;
+        while (lo <= hi)
         {
+            int mid = (lo + hi) / 2;
+            float scale = 0.95f - 0.05f * mid;
             var candidate = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
-            sz = _measureGfx.MeasureString(text, candidate, PointF.Empty, StringFormat.GenericTypographic);
-            if (sz.Width <= maxContentWidth)
+            SizeF measured = _measureGfx.MeasureString(text, candidate, PointF.Empty, StringFormat.GenericTypographic);
+            if (measured.Width <= maxContentWidth)
             {
-                if (smallest != _font) smallest.Dispose();
-                return candidate;
+                bestFit?.Dispose();
+                bestFit = candidate;
+                hi = mid - 1;
             }
-            if (smallest != _font) smallest.Dispose();
-            smallest = candidate;
+            else
+            {
+                candidate.Dispose();
+                lo = mid + 1;
+            }
         }
-        return smallest;
+        return bestFit ?? new Font(_font.FontFamily, _font.Size * 0.40f, _font.Style, GraphicsUnit.Pixel);
     }
 
     private void SetNoticeFont(Font font)
@@ -1557,6 +1585,7 @@ public class MainForm : Form
     {
         bool was = _pauseHidden;
         _pauseHidden = false;
+        _pauseTestVisible = false;
         _cfg.TemporaryDisabledUntil = DateTime.MinValue;
         ConfigStore.Save(_cfg);
         if (_resumeItem != null) _resumeItem.Enabled = false;

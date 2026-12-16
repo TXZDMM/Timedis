@@ -1,8 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace Timedis;
@@ -14,19 +12,9 @@ public static class AutoStart
     // 旧版本用的公共名字，保留只做「兼容升级 + 按路径认领」，不再用于新建
     private const string LegacyValueName = "TimedisClock";
     private const string LegacyShortcutName = "TimedisClock.lnk";
-
-    /// <summary>自身 exe 名（不含扩展名），用作自启项命名前缀</summary>
-    private static string AppName
-    {
-        get
-        {
-            string name = Path.GetFileNameWithoutExtension(CurrentExePath);
-            return string.IsNullOrWhiteSpace(name) ? "Timedis" : name;
-        }
-    }
-
-    private static string ValueName => AppName + "_autostart";
-    private static string ShortcutName => AppName + ".lnk";
+    // 产品级固定名称：同目录下不同框架变体共用一条自启项，避免重复注册
+    private const string ProductValueName = "Timedis_autostart";
+    private const string ProductShortcutName = "Timedis.lnk";
 
     public static string CurrentExePath
     {
@@ -45,12 +33,37 @@ public static class AutoStart
         }
     }
 
-    /// <summary>判断自启当前是否生效：本版本自己的值、或旧版公共值指向当前 exe…</summary>
+    /// <summary>判断自启当前是否生效：只要本产品任意一条 Run 项或启动快捷方式指向本目录的 Timedis 程序即可</summary>
     public static bool IsEnabled()
     {
-        if (RunValuePointsToSelf(ValueName)) return true;
-        if (RunValuePointsToSelf(LegacyValueName)) return true;
-        return ShortcutPointsToSelf(ShortcutPath(ShortcutName)) || ShortcutPointsToSelf(ShortcutPath(LegacyShortcutName));
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
+            if (key != null)
+            {
+                foreach (string name in key.GetValueNames())
+                {
+                    if (!IsOurRunName(name)) continue;
+                    if (RunValuePointsToProduct(name)) return true;
+                }
+            }
+        }
+        catch { }
+        try
+        {
+            string dir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            if (Directory.Exists(dir))
+            {
+                foreach (string path in Directory.GetFiles(dir, "*.lnk"))
+                {
+                    string fileName = Path.GetFileName(path);
+                    if (!IsOurShortcutName(fileName)) continue;
+                    if (ShortcutPointsToProduct(path)) return true;
+                }
+            }
+        }
+        catch { }
+        return false;
     }
 
     public static void SetEnabled(bool enable)
@@ -59,35 +72,35 @@ public static class AutoStart
         CleanupStaleEntries();
         if (enable)
         {
+            bool wroteRun = false;
             try
             {
                 using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath);
-                key?.SetValue(ValueName, "\"" + exe + "\"");
-                // 只清理指向自己的旧公共值，另一版本的自启项必须原样保留
-                DeleteRunValueIfSelf(LegacyValueName);
-                DeleteStartupShortcutIfSelf(ShortcutName);
-                DeleteStartupShortcutIfSelf(LegacyShortcutName);
-                return;
+                if (key != null)
+                {
+                    key.SetValue(ProductValueName, "\"" + exe + "\"");
+                    wroteRun = true;
+                }
             }
-            catch
-            {
-                // 注册表被组策略限制 → 降级启动文件夹快捷方式
-                CreateStartupShortcut(exe);
-            }
+            catch { /* 注册表被组策略限制 → 降级启动文件夹快捷方式 */ }
+
+            RemoveLegacyRunEntries();
+            RemoveLegacyShortcutEntries();
+            DeleteShortcutFile(ProductShortcutName);
+            if (!wroteRun) CreateStartupShortcut(exe);
+            return;
         }
-        else
+
+        try
         {
-            try
-            {
-                using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
-                key?.DeleteValue(ValueName, false);
-            }
-            catch { /* 忽略 */ }
-            DeleteRunValueIfSelf(LegacyValueName);
-            DeleteStartupShortcutIfSelf(ShortcutName);
-            DeleteStartupShortcutIfSelf(LegacyShortcutName);
-            CleanupStaleEntries();
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
+            key?.DeleteValue(ProductValueName, false);
         }
+        catch { /* 忽略 */ }
+        RemoveLegacyRunEntries();
+        DeleteShortcutFile(ProductShortcutName);
+        RemoveLegacyShortcutEntries();
+        CleanupStaleEntries();
     }
 
     /// <summary>清理已经指向不存在程序的开机启动项和启动文件夹快捷方式</summary>
@@ -139,17 +152,34 @@ public static class AutoStart
     {
         if (string.IsNullOrEmpty(name)) return false;
         if (string.Equals(name, LegacyValueName, StringComparison.OrdinalIgnoreCase)) return true;
-        return name.EndsWith("_autostart", StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(name, ProductValueName, StringComparison.OrdinalIgnoreCase)) return true;
+        const string suffix = "_autostart";
+        if (!name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return false;
+        string prefix = name.Substring(0, name.Length - suffix.Length);
+        return prefix.Equals("timedis", StringComparison.OrdinalIgnoreCase)
+            || prefix.StartsWith("timedis v", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsLegacyRunName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        if (string.Equals(name, LegacyValueName, StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(name, ProductValueName, StringComparison.OrdinalIgnoreCase)) return false;
+        return IsOurRunName(name);
     }
 
     private static bool IsOurShortcutName(string fileName)
     {
         if (string.IsNullOrEmpty(fileName)) return false;
         if (string.Equals(fileName, LegacyShortcutName, StringComparison.OrdinalIgnoreCase)) return true;
-        return fileName.IndexOf("timedis", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (string.Equals(fileName, ProductShortcutName, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!fileName.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return false;
+        string prefix = Path.GetFileNameWithoutExtension(fileName);
+        return prefix.Equals("timedis", StringComparison.OrdinalIgnoreCase)
+            || prefix.StartsWith("timedis v", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>卸载时移除本程序自己的自启项与失效旧项</summary>
+    /// <summary>卸载时移除本产品所有自启项（含旧 exe 名变体），不触碰另一产品</summary>
     public static void RemoveForUninstall()
     {
         try
@@ -157,14 +187,55 @@ public static class AutoStart
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
             if (key != null)
             {
-                try { key.DeleteValue(ValueName, false); } catch { }
+                try { key.DeleteValue(ProductValueName, false); } catch { }
+                foreach (string name in key.GetValueNames())
+                {
+                    if (!IsLegacyRunName(name)) continue;
+                    string? target = ReadRunValue(name);
+                    if (target != null && target.Length > 0 && File.Exists(target) && !IsProductExeInCurrentDir(target)) continue;
+                    try { key.DeleteValue(name, false); } catch { }
+                }
             }
         }
         catch { }
-        DeleteRunValueIfSelf(LegacyValueName);
-        DeleteStartupShortcutIfSelf(ShortcutName);
-        DeleteStartupShortcutIfSelf(LegacyShortcutName);
+        RemoveLegacyRunEntries();
+        DeleteShortcutFile(ProductShortcutName);
+        RemoveLegacyShortcutEntries();
         CleanupStaleEntries();
+    }
+
+    private static void RemoveLegacyRunEntries()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
+            if (key == null) return;
+            foreach (string name in key.GetValueNames())
+            {
+                if (!IsLegacyRunName(name)) continue;
+                if (!RunValuePointsToProduct(name)) continue;
+                try { key.DeleteValue(name, false); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    private static void RemoveLegacyShortcutEntries()
+    {
+        try
+        {
+            string dir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            if (!Directory.Exists(dir)) return;
+            foreach (string path in Directory.GetFiles(dir, "*.lnk"))
+            {
+                string fileName = Path.GetFileName(path);
+                if (string.Equals(fileName, ProductShortcutName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!IsOurShortcutName(fileName)) continue;
+                if (!ShortcutPointsToProduct(path)) continue;
+                try { File.Delete(path); } catch { }
+            }
+        }
+        catch { }
     }
 
     // 注册表
@@ -180,22 +251,10 @@ public static class AutoStart
         catch { return null; }
     }
 
-    private static bool RunValuePointsToSelf(string name)
+    private static bool RunValuePointsToProduct(string name)
     {
         string? path = ReadRunValue(name);
-        return path != null && path.Length > 0 && SamePath(path, CurrentExePath);
-    }
-
-    /// <summary>删除登录启动项，但仅当它指向当前 exe；指向另一版本时保留</summary>
-    private static void DeleteRunValueIfSelf(string name)
-    {
-        try
-        {
-            if (!RunValuePointsToSelf(name)) return;
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
-            key?.DeleteValue(name, false);
-        }
-        catch { /* 忽略 */ }
+        return path != null && path.Length > 0 && File.Exists(path) && IsProductExeInCurrentDir(path);
     }
 
     // 启动文件夹快捷方式
@@ -203,15 +262,12 @@ public static class AutoStart
     private static string ShortcutPath(string fileName) =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), fileName);
 
-    /// <summary>启动目录里有快捷方式不等于自启有效：必须确认它指向当前 exe</summary>
-    private static bool ShortcutPointsToSelf(string path)
+    /// <summary>启动目录里有快捷方式不等于自启有效：必须确认它指向本产品的当前目录 exe</summary>
+    private static bool ShortcutPointsToProduct(string path)
     {
         if (!File.Exists(path)) return false;
         string target = ReadShortcutTarget(path);
-        if (target.Length == 0) return false;
-        bool same = SamePath(target, CurrentExePath);
-        if (!same) ConfigStore.Log("启动文件夹里的快捷方式指向其他程序（" + target + "），未算作本程序自启");
-        return same;
+        return target.Length > 0 && File.Exists(target) && IsProductExeInCurrentDir(target);
     }
 
     /// <summary>读快捷方式目标；读不到时返回空串（不再按“存在即有效”误判）</summary>
@@ -240,7 +296,7 @@ public static class AutoStart
             Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType == null) return;
             dynamic shell = Activator.CreateInstance(shellType)!;
-            dynamic shortcut = shell.CreateShortcut(ShortcutPath(ShortcutName));
+            dynamic shortcut = shell.CreateShortcut(ShortcutPath(ProductShortcutName));
             shortcut.TargetPath = exe;
             shortcut.WorkingDirectory = Path.GetDirectoryName(exe) ?? "";
             shortcut.Save();
@@ -251,21 +307,36 @@ public static class AutoStart
         }
     }
 
-    /// <summary>删除快捷方式，仅当它指向当前 exe；指向另一版本时保留</summary>
-    private static void DeleteStartupShortcutIfSelf(string fileName)
+    private static void DeleteShortcutFile(string fileName)
     {
         try
         {
             string p = ShortcutPath(fileName);
-            if (!File.Exists(p)) return;
-            if (!ShortcutPointsToSelf(p)) return;
-            File.Delete(p);
+            if (File.Exists(p)) File.Delete(p);
         }
         catch { /* 忽略 */ }
     }
 
-    private static bool SamePath(string a, string b) =>
-        string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+    /// <summary>是否为本产品在当前目录下的正式 exe（内部 timedis.exe 或发行命名 timedis V*.exe）</summary>
+    private static bool IsProductExeInCurrentDir(string path)
+    {
+        try
+        {
+            string full = Path.GetFullPath(path);
+            string self = Path.GetFullPath(CurrentExePath);
+            string? targetDir = Path.GetDirectoryName(full);
+            string? selfDir = Path.GetDirectoryName(self);
+            if (!string.Equals(targetDir?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                selfDir?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                StringComparison.OrdinalIgnoreCase))
+                return false;
+            string fileName = Path.GetFileName(full);
+            return fileName.Equals("timedis.exe", StringComparison.OrdinalIgnoreCase)
+                || (fileName.StartsWith("timedis v", StringComparison.OrdinalIgnoreCase)
+                    && fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return false; }
+    }
 
     private static string Unquote(string s)
     {

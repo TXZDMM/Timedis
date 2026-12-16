@@ -95,10 +95,29 @@ internal static class Uninstaller
         return result;
     }
 
+    private static bool HasBateProduct(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir)) return false;
+            foreach (string file in Directory.GetFiles(dir))
+            {
+                string name = Path.GetFileName(file);
+                if (string.Equals(name, "timedis2.exe", StringComparison.OrdinalIgnoreCase)) return true;
+                if (name.StartsWith("timedis-bate V", StringComparison.OrdinalIgnoreCase)
+                    && (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                        || name.EndsWith(".exe.config", StringComparison.OrdinalIgnoreCase))) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
     /// <summary>程序退出后用系统 PowerShell 删除本版本程序文件、配置和 data time 目录</summary>
     private static void ScheduleDelete(string exe, string dir)
     {
         var targets = FindProductFiles(exe, dir);
+        bool hasBate = HasBateProduct(dir);
         string dirQ = dir.Replace("'", "''");
         var sb = new StringBuilder();
         sb.Append("Start-Sleep -Seconds 2; ");
@@ -109,7 +128,9 @@ internal static class Uninstaller
         }
         sb.Append("$d = '" + dirQ + "'; ");
         sb.Append("if ($d -and (Test-Path -LiteralPath $d)) { ");
-        sb.Append("Remove-Item -LiteralPath (Join-Path $d 'data time') -Recurse -Force -ErrorAction SilentlyContinue; ");
+        // 同目录还有贝塔版时保留旧共享目录，避免删掉尚未迁移到 data time-bate 的旧配置
+        if (!hasBate)
+            sb.Append("Remove-Item -LiteralPath (Join-Path $d 'data time') -Recurse -Force -ErrorAction SilentlyContinue; ");
         sb.Append("if ((Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) ");
         sb.Append("{ Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue } }");
         string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(sb.ToString()));
