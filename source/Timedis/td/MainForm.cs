@@ -650,7 +650,7 @@ public class MainForm : Form
             Bounds = new Rectangle(_baseLocation, new Size(
                 _noticeBaseWidth > 0 ? _noticeBaseWidth : Width,
                 _noticeBaseHeight > 0 ? _noticeBaseHeight : Height));
-            if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); }
+            if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
             _forceRedraw = true;
             RenderFrame();
         }
@@ -1367,7 +1367,7 @@ public class MainForm : Form
         // 提醒面板展开/收回期间不改窗口尺寸，避免覆盖面板
         if (_activeClockRule != null || _noticeClosing)
         {
-            _noticeBaseHeight = h;
+            // 不修改当前面板的基准宽高；结束后统一重算并恢复窗口几何
             _resizeDeferred = true;
             return;
         }

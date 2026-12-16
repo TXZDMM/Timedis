@@ -1178,7 +1178,7 @@ public class MainForm : Form
             Bounds = new Rectangle(_baseLocation, new Size(
                 _noticeBaseWidth > 0 ? _noticeBaseWidth : Width,
                 _noticeBaseHeight > 0 ? _noticeBaseHeight : Height));
-            if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); }
+            if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
             _forceRedraw = true;
             RenderFrame();
         }
@@ -2200,7 +2200,7 @@ public class MainForm : Form
         // 提醒面板展开/收回期间不改窗口尺寸，避免覆盖面板
         if (_activeClockRule != null || _noticeClosing)
         {
-            _noticeBaseHeight = h;
+            // 不修改当前面板的基准宽高；结束后统一重算并恢复窗口几何
             _resizeDeferred = true;
             return;
         }
@@ -2739,8 +2739,8 @@ public class MainForm : Form
         if (_activeClockRule?.BannerScroll != true || _bannerWindow == null || _bannerWindow.IsDisposed) return;
         var rule = _activeClockRule;
         var screenObj = Screen.FromPoint(new Point(
-            _baseLocation.X + Math.Max(1, _noticeBaseWidth) / 2,
-            _baseLocation.Y + Math.Max(1, _noticeBaseHeight) / 2));
+            _baseLocation.X + Math.Max(1, Width) / 2,
+            _baseLocation.Y + Math.Max(1, Height) / 2));
         var screen = screenObj.Bounds;
         var workingArea = screenObj.WorkingArea;
         int w = Math.Max(240, screen.Width);
@@ -2755,7 +2755,7 @@ public class MainForm : Form
         _noticePanelHeight = bannerH;
         int clockY = _baseLocation.Y;
         bool above = clockY - bannerH >= workingArea.Top;
-        int bandTop = above ? clockY - bannerH : clockY + _noticeBaseHeight;
+        int bandTop = above ? clockY - bannerH : clockY + Math.Max(1, Height);
         bandTop = JsonMini.Clamp(bandTop, workingArea.Top, Math.Max(workingArea.Top, workingArea.Bottom - bannerH));
         _bannerBandAbove = above;
         _bannerBandRect = new Rectangle(screen.Left, bandTop, screen.Width, bannerH);

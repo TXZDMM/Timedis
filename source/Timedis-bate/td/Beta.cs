@@ -25,7 +25,25 @@ internal static class Beta
             SystemSounds.Exclamation.Play();
             return;
         }
-        string path = Path.Combine(AppConfig.UserDataDir, name);
+        string path;
+        try
+        {
+            string root = Path.GetFullPath(AppConfig.UserDataDir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            path = Path.GetFullPath(Path.Combine(AppConfig.UserDataDir, name));
+            if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                ConfigStore.Log("自定义提示音路径超出用户数据目录，已改用系统提示音");
+                SystemSounds.Exclamation.Play();
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            ConfigStore.Log("自定义提示音路径无效：" + ex.Message);
+            SystemSounds.Exclamation.Play();
+            return;
+        }
         if (!File.Exists(path))
         {
             ConfigStore.Log("找不到自定义提示音，改用系统提示音：" + path);
@@ -55,6 +73,12 @@ internal static class Beta
         if (cmd.Length == 0)
         {
             if (isTest) ConfigStore.Log("未设置提醒后命令，已跳过");
+            return;
+        }
+        if (isTest)
+        {
+            // 测试只验证提醒显示与动效，绝不执行用户命令（尤其是管理员命令），避免误改系统
+            ConfigStore.Log("测试模式不执行提醒后命令：" + cmd);
             return;
         }
         try
