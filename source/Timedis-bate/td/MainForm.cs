@@ -824,7 +824,7 @@ public class MainForm : Form
             case Cmd.TestClock: TestFirstClockRule(); break;
             case Cmd.ToggleAvoidance: ApplyMouseAvoidance(ResolveBool(d, _cfg.MouseAvoidance)); break;
             case Cmd.PauseClock:
-                if (d < 0) { _cfg.DisabledForDate = DateTime.Today; ConfigStore.Save(_cfg); }
+                if (d < 0) { _cfg.DisabledForDate = GetDisplayNow().Date; ConfigStore.Save(_cfg); }
                 else SetClockPause(TimeSpan.FromMinutes(d));
                 break;
         }
@@ -1480,7 +1480,7 @@ public class MainForm : Form
 
         // 临时关闭 / 当天关闭 / 暂停隐藏期间不消费排队提醒，避免解除后补放陈旧提醒
         if (_pauseHidden || _cfg.DisabledForDate.Date == now.Date
-            || _cfg.TemporaryDisabledUntil > DateTime.Now || _cfg.TemporaryDisabledUntil > now)
+            || _cfg.TemporaryDisabledUntil > DateTime.Now)
         {
             _pendingRules.Clear();
             return;
@@ -1637,7 +1637,8 @@ public class MainForm : Form
     {
         if (_pauseHidden && !_repeatIsTest) return;
         DateTime now = GetDisplayNow();
-        if (!_pauseHidden && (_cfg.DisabledForDate.Date == now.Date || _cfg.TemporaryDisabledUntil > DateTime.Now || _cfg.TemporaryDisabledUntil > now))
+        // 测试循环不受「当天关闭/临时关闭配置」影响（暂停时测试会临时显示时钟）；正式循环才按关闭状态中止
+        if (!_repeatIsTest && (_cfg.DisabledForDate.Date == now.Date || _cfg.TemporaryDisabledUntil > DateTime.Now))
         {
             _repeatNoticeAt = DateTime.MinValue;
             return;
@@ -1787,6 +1788,8 @@ public class MainForm : Form
         string text = FormatText(GetDisplayNow());
         bool textChanged = text != _lastText;
         if (!textChanged && !_forceRedraw) return;
+        // 文本变宽（如 9→10、日期 9日→10日、秒数进位）时必须同步重算窗口尺寸，否则右侧会被裁切
+        if (textChanged) RecalcSize();
         _lastText = text;
         _forceRedraw = false;
 
@@ -1805,8 +1808,9 @@ public class MainForm : Form
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
             g.Clear(Color.Transparent);
-            // 防烧屏微偏移：整体内容平移 1~2px，背景填充外扩同样幅度避免出现透明缝
-            if (_cfg.PixelShiftEnabled) g.TranslateTransform(_shiftX, _shiftY);
+            // 防烧屏微偏移：整体内容平移 1~2px，背景填充外扩同样幅度避免出现透明缝；
+            // 躲避折叠/动画期间不偏移，避免贴边的折叠方块被画布边缘裁掉一条
+            if (_cfg.PixelShiftEnabled && !_avoidCompact && !_avoidCanvasActive) g.TranslateTransform(_shiftX, _shiftY);
 
             if (_avoidCompact)
             {
@@ -2136,7 +2140,8 @@ public class MainForm : Form
         // 块太小的时候不画时间，避免糊成一团
         if (size >= 44)
         {
-            string compact = now.ToString(_cfg.Use24Hour ? "HH" : "h") + "\n" + now.ToString("mm");
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            string compact = now.ToString(_cfg.Use24Hour ? "HH" : "h", ci) + "\n" + now.ToString("mm", ci);
             using var tileFont = new Font(_font.FontFamily, Math.Max(8f, size / 3.2f), FontStyle.Bold, GraphicsUnit.Pixel);
             using var textBrush = new SolidBrush(Color.FromArgb(alpha, _cfg.TextColor));
             using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -2542,7 +2547,7 @@ public class MainForm : Form
         _resumeItem = new ToolStripMenuItem("立即恢复显示", null, (s, e) => RestoreFromPause());
         _resumeItem.Enabled = false;
         _menu.Items.Add(_resumeItem);
-        _menu.Items.Add("当天关闭", null, (s, e) => { _cfg.DisabledForDate = DateTime.Today; ConfigStore.Save(_cfg); });
+        _menu.Items.Add("当天关闭", null, (s, e) => { _cfg.DisabledForDate = GetDisplayNow().Date; ConfigStore.Save(_cfg); });
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("退出程序", null, (s, e) => CleanExit());
     }

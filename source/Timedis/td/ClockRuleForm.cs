@@ -27,7 +27,8 @@ internal sealed class ClockRuleForm : Form
         {
             DayMode = rule.DayMode, SpecificDate = rule.SpecificDate, TimeMinutes = rule.TimeMinutes,
             Text = rule.Text, DisplaySeconds = rule.DisplaySeconds,
-            RepeatMode = rule.RepeatMode, PlaySound = rule.PlaySound, LastTriggeredDate = rule.LastTriggeredDate,
+            RepeatMode = rule.RepeatMode, EnabledRepeatMode = rule.EnabledRepeatMode,
+            PlaySound = rule.PlaySound, LastTriggeredDate = rule.LastTriggeredDate,
         };
         Text = rule == null ? "新增时钟" : "修改时钟";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -127,6 +128,7 @@ internal sealed class ClockRuleForm : Form
         _rule.Text = _text.Text.Trim();
         _rule.DisplaySeconds = _seconds.SelectedIndex switch { 0 => 2, 1 => 5, 2 => 10, _ => Math.Max(1, (int)_customSeconds.Value) };
         _rule.RepeatMode = (ClockRepeatMode)_repeat.SelectedIndex;
+        if (_rule.RepeatMode != ClockRepeatMode.Disabled) _rule.EnabledRepeatMode = _rule.RepeatMode;
         _rule.PlaySound = _sound.SelectedIndex == 0;
         // 编辑“仅一次”规则即重新生效：清空旧触发记录，避免改完时间/日期后永远不再触发
         if (_rule.RepeatMode == ClockRepeatMode.Once) _rule.LastTriggeredDate = DateTime.MinValue;

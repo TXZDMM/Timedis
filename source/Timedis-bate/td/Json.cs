@@ -92,6 +92,7 @@ internal static class JsonMini
                 .Append(",\"Text\":\"").Append(Escape(rule.Text)).Append('"')
                 .Append(",\"DisplaySeconds\":").Append(rule.DisplaySeconds.ToString(CultureInfo.InvariantCulture))
                 .Append(",\"RepeatMode\":\"").Append(rule.RepeatMode)
+                .Append("\",\"EnabledRepeatMode\":\"").Append(rule.EnabledRepeatMode)
                 .Append("\",\"PlaySound\":").Append(rule.PlaySound ? "true" : "false")
                 .Append(",\"LastTriggeredDate\":\"")
                 .Append(rule.LastTriggeredDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
@@ -224,6 +225,7 @@ internal static class JsonMini
                             case "Text": rule.Text = ParseString(raw); break;
                             case "DisplaySeconds": rule.DisplaySeconds = ParseInt(raw, rule.DisplaySeconds); break;
                             case "RepeatMode": Enum.TryParse(ParseString(raw), true, out ClockRepeatMode repeat); rule.RepeatMode = repeat; break;
+                            case "EnabledRepeatMode": Enum.TryParse(ParseString(raw), true, out ClockRepeatMode enabledRepeat); rule.EnabledRepeatMode = enabledRepeat; break;
                             case "PlaySound": rule.PlaySound = ParseBool(raw, rule.PlaySound); break;
                             case "LastTriggeredDate": DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime last); rule.LastTriggeredDate = last;
                                 break;

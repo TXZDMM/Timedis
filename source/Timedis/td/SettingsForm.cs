@@ -309,13 +309,23 @@ public class SettingsForm : Form
         var rule = _cfg.ClockRules[e.RowIndex];
         if (column == "Enabled")
         {
-            // 从「禁用」重新启用时回到重复模式
-            if (on && rule.RepeatMode == ClockRepeatMode.Disabled)
+            if (on)
             {
-                rule.RepeatMode = ClockRepeatMode.Repeat;
-                rule.LastTriggeredDate = DateTime.MinValue;
+                if (rule.RepeatMode == ClockRepeatMode.Disabled)
+                {
+                    // 恢复禁用前的模式：原先「仅一次」的规则不能因为重新勾选就变成每天重复
+                    var restored = rule.EnabledRepeatMode;
+                    if (restored == ClockRepeatMode.Disabled || !Enum.IsDefined(typeof(ClockRepeatMode), restored))
+                        restored = ClockRepeatMode.Repeat;
+                    rule.RepeatMode = restored;
+                    rule.LastTriggeredDate = DateTime.MinValue;
+                }
             }
-            else rule.RepeatMode = ClockRepeatMode.Disabled;
+            else if (rule.RepeatMode != ClockRepeatMode.Disabled)
+            {
+                rule.EnabledRepeatMode = rule.RepeatMode;
+                rule.RepeatMode = ClockRepeatMode.Disabled;
+            }
             ConfigStore.Log("设置变更：提醒启用=" + on + "（" + rule.Text + "）");
             ConfigStore.Save(_cfg);
         }
@@ -420,10 +430,11 @@ public class SettingsForm : Form
             {
                 var rule = _cfg.ClockRules[i];
                 var row = _clockGrid.Rows[i];
-                string day = rule.DayMode == ClockDayMode.EveryDay ? "每天" : rule.DayMode == ClockDayMode.Weekdays ? "工作日" : rule.SpecificDate.ToString("yyyy-MM-dd");
+                string day = rule.DayMode == ClockDayMode.EveryDay ? "每天" : rule.DayMode == ClockDayMode.Weekdays ? "工作日" : rule.SpecificDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
                 row.Cells["Day"].Value = day;
                 row.Cells["Time"].Value = TimeSpan.FromMinutes(rule.TimeMinutes).ToString(@"hh\:mm");
                 row.Cells["Text"].Value = rule.Text;
+                row.Cells["Text"].ToolTipText = rule.Text;
                 row.Cells["Seconds"].Value = rule.DisplaySeconds + " 秒";
                 row.Cells["Enabled"].Value = rule.RepeatMode != ClockRepeatMode.Disabled;
                 row.Cells["Sound"].Value = rule.PlaySound;

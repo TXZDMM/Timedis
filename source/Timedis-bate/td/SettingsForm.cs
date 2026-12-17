@@ -256,7 +256,7 @@ public class SettingsForm : Form
 
         string[] names = { "Day", "Time", "Text", "Effect", "Seconds" };
         string[] headers = { "天", "时间", "文本", "动效", "显示秒数" };
-        int[] weights = { 60, 58, 150, 100, 60 };
+        int[] weights = { 52, 50, 130, 85, 80 };
         for (int i = 0; i < names.Length; i++)
         {
             var col = new DataGridViewTextBoxColumn
@@ -271,14 +271,14 @@ public class SettingsForm : Form
         // 启用 / 声音 改为列表内勾选（替代原先的「启用所选」按钮与文字列）
         _clockGrid.Columns.Add(new DataGridViewCheckBoxColumn
         {
-            Name = "Enabled", HeaderText = "启用", Width = 58,
+            Name = "Enabled", HeaderText = "启用", Width = 48,
             AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
             SortMode = DataGridViewColumnSortMode.NotSortable,
             FalseValue = false, TrueValue = true,
         });
         _clockGrid.Columns.Add(new DataGridViewCheckBoxColumn
         {
-            Name = "Sound", HeaderText = "声音", Width = 58,
+            Name = "Sound", HeaderText = "声音", Width = 48,
             AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
             SortMode = DataGridViewColumnSortMode.NotSortable,
             FalseValue = false, TrueValue = true,
@@ -327,13 +327,23 @@ public class SettingsForm : Form
         var rule = _cfg.ClockRules[e.RowIndex];
         if (column == "Enabled")
         {
-            // 从「禁用」重新启用时回到重复模式
-            if (on && rule.RepeatMode == ClockRepeatMode.Disabled)
+            if (on)
             {
-                rule.RepeatMode = ClockRepeatMode.Repeat;
-                rule.LastTriggeredDate = DateTime.MinValue;
+                if (rule.RepeatMode == ClockRepeatMode.Disabled)
+                {
+                    // 恢复禁用前的模式：原先「仅一次」的规则不能因为重新勾选就变成每天重复
+                    var restored = rule.EnabledRepeatMode;
+                    if (restored == ClockRepeatMode.Disabled || !Enum.IsDefined(typeof(ClockRepeatMode), restored))
+                        restored = ClockRepeatMode.Repeat;
+                    rule.RepeatMode = restored;
+                    rule.LastTriggeredDate = DateTime.MinValue;
+                }
             }
-            else rule.RepeatMode = ClockRepeatMode.Disabled;
+            else if (rule.RepeatMode != ClockRepeatMode.Disabled)
+            {
+                rule.EnabledRepeatMode = rule.RepeatMode;
+                rule.RepeatMode = ClockRepeatMode.Disabled;
+            }
             ConfigStore.Log("设置变更：提醒启用=" + on + "（" + rule.Text + "）");
             ConfigStore.Save(_cfg);
         }
@@ -439,11 +449,14 @@ public class SettingsForm : Form
             {
                 var rule = _cfg.ClockRules[i];
                 var row = _clockGrid.Rows[i];
-                string day = rule.DayMode == ClockDayMode.EveryDay ? "每天" : rule.DayMode == ClockDayMode.Weekdays ? "工作日" : rule.SpecificDate.ToString("yyyy-MM-dd");
+                string day = rule.DayMode == ClockDayMode.EveryDay ? "每天" : rule.DayMode == ClockDayMode.Weekdays ? "工作日" : rule.SpecificDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
                 row.Cells["Day"].Value = day;
                 row.Cells["Time"].Value = TimeSpan.FromMinutes(rule.TimeMinutes).ToString(@"hh\:mm");
                 row.Cells["Text"].Value = rule.Text;
-                row.Cells["Effect"].Value = EffectBadge(rule);
+                row.Cells["Text"].ToolTipText = rule.Text;
+                string effect = EffectBadge(rule);
+                row.Cells["Effect"].Value = effect;
+                row.Cells["Effect"].ToolTipText = effect;
                 row.Cells["Seconds"].Value = rule.DisplaySeconds + " 秒";
                 row.Cells["Enabled"].Value = rule.RepeatMode != ClockRepeatMode.Disabled;
                 row.Cells["Sound"].Value = rule.PlaySound;
@@ -856,10 +869,10 @@ public class SettingsForm : Form
             ConfigStore.Log("设置变更：显示年月日=" + _cfg.ShowDate);
             _main.ApplyDisplayOptions();
         };
-        _dateOptionsPanel = new Panel { Visible = false, Size = new Size(360, 28), Margin = new Padding(0) };
+        _dateOptionsPanel = new Panel { Visible = false, Size = new Size(340, 28), Margin = new Padding(0) };
         var dateInner = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
-        AddSpanLabel(dateInner, "位置：", 48);
-        var datePosCombo = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 96, Margin = new Padding(0, 0, 8, 0) };
+        AddSpanLabel(dateInner, "位置：", 40);
+        var datePosCombo = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 88, Margin = new Padding(0, 0, 4, 0) };
         datePosCombo.Items.AddRange(new object[] { "左侧", "右侧", "上侧", "下侧" });
         datePosCombo.SelectedIndexChanged += (s, e) => { if (!_loading) { _cfg.DatePosition = (DatePosition)datePosCombo.SelectedIndex; ConfigStore.Save(_cfg); _main.ApplyDisplayOptions(); } };
         dateInner.Controls.Add(datePosCombo);
@@ -879,8 +892,8 @@ public class SettingsForm : Form
         _offscreenCk.CheckedChanged += (s, e) => { if (!_loading) { _cfg.AllowOffscreenText = _offscreenCk.Checked; _main.ApplyDisplayOptions(); } };
 
         var cRow4 = NewRow(clock, RowH);
-        AddLabel(cRow4, "时间校准：", 96);
-        _calibrationCombo = AddCombo(cRow4, 168);
+        AddLabel(cRow4, "时间校准：", 88);
+        _calibrationCombo = AddCombo(cRow4, 156);
         _calibrationCombo.Items.AddRange(new object[] { "以系统时间为准", "默认校准服务器", "自定义校准服务器" });
         _calibrationCombo.SelectedIndexChanged += (s, e) =>
         {
@@ -889,7 +902,7 @@ public class SettingsForm : Form
             _serverText.Enabled = _calibrationCombo.SelectedIndex == 2;
             _main.ApplyCalibrationSettings();
         };
-        _serverText = new TextBox { Width = 176, Text = _cfg.TimeServer, Margin = new Padding(0, 0, 8, 0) };
+        _serverText = new TextBox { Width = 160, Text = _cfg.TimeServer, Margin = new Padding(0, 0, 8, 0) };
         _serverText.TextChanged += (s, e) => { if (!_loading) { _cfg.TimeServer = _serverText.Text.Trim(); ConfigStore.Save(_cfg); } };
         _serverText.Leave += (s, e) => { if (!_loading && _cfg.TimeCalibration == TimeCalibrationMode.CustomServer) _main.ApplyCalibrationSettings(); };
         cRow4.Controls.Add(_serverText);
@@ -897,7 +910,7 @@ public class SettingsForm : Form
         var cRow5 = NewRow(clock, RowH);
         _calibrationStatusLbl = new Label
         {
-            Text = "校准状态：--", AutoSize = false, AutoEllipsis = true, Width = 480, Height = 20,
+            Text = "校准状态：--", AutoSize = false, AutoEllipsis = true, Width = 430, Height = 20,
             ForeColor = Color.Gray,
         };
         cRow5.Controls.Add(_calibrationStatusLbl);

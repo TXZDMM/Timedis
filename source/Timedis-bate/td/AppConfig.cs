@@ -37,6 +37,8 @@ public class ClockRule
     public string Text { get; set; } = "上课啦";
     public int DisplaySeconds { get; set; } = 5;
     public ClockRepeatMode RepeatMode { get; set; } = ClockRepeatMode.Disabled;
+    /// <summary>禁用前是「重复」还是「仅一次」；列表重新勾选启用时按此恢复</summary>
+    public ClockRepeatMode EnabledRepeatMode { get; set; } = ClockRepeatMode.Repeat;
     public bool PlaySound { get; set; } = true;
     public DateTime LastTriggeredDate { get; set; } = DateTime.MinValue;
 
@@ -449,6 +451,10 @@ public static class ConfigStore
         {
             if (!Enum.IsDefined(typeof(ClockDayMode), rule.DayMode)) rule.DayMode = ClockDayMode.EveryDay;
             if (!Enum.IsDefined(typeof(ClockRepeatMode), rule.RepeatMode)) rule.RepeatMode = ClockRepeatMode.Disabled;
+            if (!Enum.IsDefined(typeof(ClockRepeatMode), rule.EnabledRepeatMode) || rule.EnabledRepeatMode == ClockRepeatMode.Disabled)
+                rule.EnabledRepeatMode = ClockRepeatMode.Repeat;
+            else if (rule.RepeatMode != ClockRepeatMode.Disabled)
+                rule.EnabledRepeatMode = rule.RepeatMode;
             rule.TimeMinutes = JsonMini.Clamp(rule.TimeMinutes, 0, 1439);
             // 显示时长下限 1 秒：0 秒的提醒等于永不显示，旧配置一并纠正
             rule.DisplaySeconds = JsonMini.Clamp(rule.DisplaySeconds, 1, 3600);
@@ -479,6 +485,11 @@ public static class ConfigStore
         if (c.ScreenIndex < 0) c.ScreenIndex = 0;
         if (string.IsNullOrWhiteSpace(c.FontName)) c.FontName = "Microsoft YaHei UI";
         if (string.IsNullOrWhiteSpace(c.TimeServer)) c.TimeServer = "https://cn.bing.com";
+        // 清掉已经过期的临时暂停/当天关闭记录，避免旧时间在时间校准偏移下继续干扰提醒
+        if (c.TemporaryDisabledUntil != DateTime.MinValue && c.TemporaryDisabledUntil <= DateTime.Now)
+            c.TemporaryDisabledUntil = DateTime.MinValue;
+        if (c.DisabledForDate != DateTime.MinValue && c.DisabledForDate.Date < DateTime.Today)
+            c.DisabledForDate = DateTime.MinValue;
         return c;
     }
 }

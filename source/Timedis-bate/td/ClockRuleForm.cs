@@ -40,7 +40,8 @@ internal sealed class ClockRuleForm : Form
         {
             DayMode = rule.DayMode, SpecificDate = rule.SpecificDate, TimeMinutes = rule.TimeMinutes,
             Text = rule.Text, DisplaySeconds = rule.DisplaySeconds,
-            RepeatMode = rule.RepeatMode, PlaySound = rule.PlaySound, LastTriggeredDate = rule.LastTriggeredDate,
+            RepeatMode = rule.RepeatMode, EnabledRepeatMode = rule.EnabledRepeatMode,
+            PlaySound = rule.PlaySound, LastTriggeredDate = rule.LastTriggeredDate,
             RepeatNotice = rule.RepeatNotice, RepeatNoticeIntervalSeconds = rule.RepeatNoticeIntervalSeconds,
             CharByChar = rule.CharByChar, CharStepMs = rule.CharStepMs,
             BannerScroll = rule.BannerScroll, BannerRightToLeft = rule.BannerRightToLeft,
@@ -434,6 +435,7 @@ internal sealed class ClockRuleForm : Form
         _rule.Text = _text.Text.Trim();
         _rule.DisplaySeconds = _seconds.SelectedIndex switch { 0 => 2, 1 => 5, 2 => 10, _ => Math.Max(1, (int)_customSeconds.Value) };
         _rule.RepeatMode = (ClockRepeatMode)_repeat.SelectedIndex;
+        if (_rule.RepeatMode != ClockRepeatMode.Disabled) _rule.EnabledRepeatMode = _rule.RepeatMode;
         _rule.PlaySound = _sound.SelectedIndex == 0;
 
         _rule.RepeatNotice = _repeatCk.Checked;
