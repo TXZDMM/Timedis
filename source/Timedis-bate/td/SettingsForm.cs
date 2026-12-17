@@ -887,15 +887,19 @@ public class SettingsForm : Form
             if (_loading) return;
             _cfg.TimeCalibration = (TimeCalibrationMode)_calibrationCombo.SelectedIndex;
             _serverText.Enabled = _calibrationCombo.SelectedIndex == 2;
-            _main.ApplyDisplayOptions();
+            _main.ApplyCalibrationSettings();
         };
         _serverText = new TextBox { Width = 176, Text = _cfg.TimeServer, Margin = new Padding(0, 0, 8, 0) };
         _serverText.TextChanged += (s, e) => { if (!_loading) { _cfg.TimeServer = _serverText.Text.Trim(); ConfigStore.Save(_cfg); } };
-        _serverText.Leave += (s, e) => { if (!_loading && _cfg.TimeCalibration == TimeCalibrationMode.CustomServer) _main.ApplyDisplayOptions(); };
+        _serverText.Leave += (s, e) => { if (!_loading && _cfg.TimeCalibration == TimeCalibrationMode.CustomServer) _main.ApplyCalibrationSettings(); };
         cRow4.Controls.Add(_serverText);
 
         var cRow5 = NewRow(clock, RowH);
-        _calibrationStatusLbl = new Label { Text = "校准状态：--", AutoSize = true, ForeColor = Color.Gray };
+        _calibrationStatusLbl = new Label
+        {
+            Text = "校准状态：--", AutoSize = false, AutoEllipsis = true, Width = 480, Height = 20,
+            ForeColor = Color.Gray,
+        };
         cRow5.Controls.Add(_calibrationStatusLbl);
 
         FinishGroups(interaction, clock);
@@ -1265,6 +1269,7 @@ public class SettingsForm : Form
         ConfigStore.Save(_cfg);
         _main.ApplyAppearance();
         _main.ApplyDisplayOptions();
+        _main.ApplyCalibrationSettings();
         _main.ApplyPosition(true);
         _main.ApplyPierce(_cfg.MousePierce);
         _main.ApplyTopmost(_cfg.Topmost);

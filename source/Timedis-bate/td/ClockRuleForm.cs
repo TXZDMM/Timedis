@@ -423,9 +423,9 @@ internal sealed class ClockRuleForm : Form
 
     private bool SaveRule()
     {
-        if (string.IsNullOrWhiteSpace(_text.Text))
+        if (string.IsNullOrWhiteSpace(_text.Text) || _text.Text.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.PrivateUse))
         {
-            MessageBox.Show(this, "文本不能为空。", "文本无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "文本不能为空；请使用系统支持的常用字符。", "文本无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             _text.Focus(); return false;
         }
         _rule.DayMode = (ClockDayMode)_day.SelectedIndex;

@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Diagnostics;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -199,29 +200,25 @@ public class MainForm : Form
     /// <summary>最近一次时间校准结果（设置页展示，失败时用户可见）</summary>
     public string CalibrationStatus => _calibrationStatus;
 
-    /// <summary>显示秒数按 1 秒刷新；不显示秒时只在分钟边界醒一次，空闲期几乎零占用</summary>
-    private void UpdateTickInterval()
-    {
-        if (_cfg.ShowSeconds) { _timer.Interval = 1000; return; }
-        AlignTickToBoundary();
-    }
+    /// <summary>显示秒数时对齐整秒刷新；不显示秒时只在分钟边界醒一次，空闲期几乎零占用</summary>
+    private void UpdateTickInterval() => AlignTickToBoundary();
 
-    /// <summary>把下一次唤醒对齐到「显示时间」的下一个分钟边界，避免轮询空转</summary>
+    /// <summary>把下一次唤醒对齐到「显示时间」的下一个整秒/分钟边界，避免轮询空转与随机相位滞后</summary>
     private void AlignTickToBoundary()
     {
-        if (_cfg.ShowSeconds) return;
         // 提醒显示/收回期间需要秒级精度判断结束时刻，不能按分钟休眠
         if (_activeClockRule != null || _noticeClosing || _pendingRules.Count > 0) { _timer.Interval = 250; return; }
         DateTime display = GetDisplayNow();
-        int msIntoMinute = display.Second * 1000 + display.Millisecond;
-        int remain = 60000 - msIntoMinute + 30;
-        // 「循环拉出」的间隔可能只有几秒，不能被分钟对齐拖到下一次对齐点
+        int remain = _cfg.ShowSeconds
+            ? 1000 - display.Millisecond + 25
+            : 60000 - (display.Second * 1000 + display.Millisecond) + 30;
+        // 「循环拉出」的间隔可能只有几秒，不能被整秒/分钟对齐拖到下一次对齐点
         if (_repeatNoticeAt != DateTime.MinValue)
         {
-            int repeatMs = (int)(_repeatNoticeAt - DateTime.Now).TotalMilliseconds;
-            if (repeatMs < remain) remain = Math.Max(100, repeatMs);
+            int repeatMs = (int)(_repeatNoticeAt - DateTime.Now).TotalMilliseconds + 15;
+            if (repeatMs < remain) remain = Math.Max(50, repeatMs);
         }
-        _timer.Interval = JsonMini.Clamp(remain, 100, 60000);
+        _timer.Interval = JsonMini.Clamp(remain, 50, _cfg.ShowSeconds ? 1030 : 60000);
     }
 
     // 创建与销毁
@@ -854,9 +851,11 @@ public class MainForm : Form
     /// <summary>按「年/月/日」勾选组合出日期文字（不合并时间）</summary>
     private string FormatDateOnly(DateTime t)
     {
-        string s = (_cfg.ShowYear ? t.ToString("yyyy年") : "") +
-                   (_cfg.ShowMonth ? t.ToString("M月") : "") +
-                   (_cfg.ShowDay ? t.ToString("d日") : "");
+        // 固定使用公历与西文数字，避免系统区域/非公历日历导致年月日数字变化
+        var ci = CultureInfo.InvariantCulture;
+        string s = (_cfg.ShowYear ? t.ToString("yyyy年", ci) : "") +
+                   (_cfg.ShowMonth ? t.ToString("M月", ci) : "") +
+                   (_cfg.ShowDay ? t.ToString("d日", ci) : "");
         if (_cfg.ShowWeekday) s += (s.Length > 0 ? " " : "") + WeekdayText(t);
         return s;
     }
@@ -870,11 +869,12 @@ public class MainForm : Form
 
     private string FormatTimeOnly(DateTime t)
     {
-        // 12/24 小时制与 AM/PM 解耦：AM/PM 只在 12 小时制下附加…
+        // 12/24 小时制与 AM/PM 解耦：AM/PM 只在 12 小时制下附加；固定区域格式，中文系统也输出 AM / PM
+        var ci = CultureInfo.InvariantCulture;
         string time = _cfg.Use24Hour
-            ? (_cfg.ShowSeconds ? t.ToString("HH:mm:ss") : t.ToString("HH:mm"))
-            : (_cfg.ShowSeconds ? t.ToString("h:mm:ss") : t.ToString("h:mm"));
-        if (!_cfg.Use24Hour && _cfg.ShowAmPm) time += t.ToString(" tt");
+            ? (_cfg.ShowSeconds ? t.ToString("HH:mm:ss", ci) : t.ToString("HH:mm", ci))
+            : (_cfg.ShowSeconds ? t.ToString("h:mm:ss", ci) : t.ToString("h:mm", ci));
+        if (!_cfg.Use24Hour && _cfg.ShowAmPm) time += t.ToString(" tt", ci);
         return time;
     }
 
@@ -891,6 +891,7 @@ public class MainForm : Form
             _calibrationInProgress = false;
             _clockOffset = TimeSpan.Zero;
             _calibrationStatus = "使用系统时间";
+            UpdateTickInterval();
             _forceRedraw = true;
             RenderFrame();
             ConfigStore.Log("时间校准：使用系统时间");
@@ -958,6 +959,7 @@ public class MainForm : Form
                         _calibrationTimer.Interval = CalibrationRetryInterval;
                         ConfigStore.Log("全部校准源均失败，改用系统时间：" + lastError.Message);
                     }
+                    UpdateTickInterval();
                     _forceRedraw = true;
                     RenderFrame();
                     SyncSettings();
@@ -1238,6 +1240,8 @@ public class MainForm : Form
         {
             ConfigStore.Log("测试结束：未设置「提醒后执行命令」和「循环拉出」");
         }
+        // 循环拉出的下一次时间在上方才确定，这里必须以最终状态重新对齐主定时器，避免被分钟休眠拖后
+        UpdateTickInterval();
         // 提醒期间发生的前景变化/层级选项变更延后到这里重新评估
         if (_pendingLayerEval && IsHandleCreated && !IsDisposed)
         {
@@ -1444,10 +1448,22 @@ public class MainForm : Form
 
     public void ApplyDisplayOptions()
     {
-        RefreshTimeCalibration();
+        _forceRedraw = true;
         RecalcSize();
         RenderFrame();
         ConfigStore.Log("时间显示选项/文字布局已更新");
+        ConfigStore.Save(_cfg);
+        SyncSettings();
+    }
+
+    /// <summary>仅当时间校准模式或服务器变化时调用，避免切换日期/对齐等显示项误触发重新校准</summary>
+    public void ApplyCalibrationSettings()
+    {
+        RefreshTimeCalibration();
+        UpdateTickInterval();
+        _forceRedraw = true;
+        RenderFrame();
+        ConfigStore.Log("时间校准设置已更新");
         ConfigStore.Save(_cfg);
         SyncSettings();
     }
@@ -2891,6 +2907,7 @@ public class MainForm : Form
         ConfigStore.Log("设置变更：显示秒数=" + on);
         UpdateTickInterval();
         RecalcSize();
+        _forceRedraw = true;
         RenderFrame();
         ConfigStore.Save(_cfg);
         SyncSettings();
@@ -2902,6 +2919,7 @@ public class MainForm : Form
         // AM/PM 与 24 小时制解耦：切到 24 小时制只是忽略该开关…
         ConfigStore.Log("设置变更：24小时制=" + on + "，显示AM/PM=" + _cfg.ShowAmPm);
         RecalcSize();
+        _forceRedraw = true;
         RenderFrame();
         ConfigStore.Save(_cfg);
         SyncSettings();
@@ -2925,6 +2943,7 @@ public class MainForm : Form
         RebuildFont();
         RecalcSize();
         RefreshActiveBannerStyle();
+        _forceRedraw = true;
         RenderFrame();
         ConfigStore.Save(_cfg);
         SyncSettings();

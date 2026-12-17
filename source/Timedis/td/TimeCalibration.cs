@@ -9,7 +9,7 @@ internal static class TimeCalibration
 {
     private static bool _tlsConfigured;
 
-    /// <summary>net48 在老系统上默认可能仍是 TLS 1.0，这里显式打开 1.2 /…</summary>
+    /// <summary>net48 在老系统上默认可能仍是 TLS 1.0，这里显式打开 1.2；不强行写入 .NET Framework 不认识的 TLS 1.3 标志</summary>
     private static void EnsureTls()
     {
         if (_tlsConfigured) return;
@@ -23,12 +23,6 @@ internal static class TimeCalibration
         {
             ConfigStore.Log("启用 TLS 1.2 失败：" + ex.Message);
         }
-        try
-        {
-            // TLS 1.3 的枚举值在 net48 的 SslProtocols 中没有…
-            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)0x3000;
-        }
-        catch { /* 平台不支持 TLS 1.3 时忽略 */ }
     }
 
     public static TimeSpan QueryOffset(string server)
