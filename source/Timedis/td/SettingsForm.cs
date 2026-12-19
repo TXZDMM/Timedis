@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
@@ -85,12 +85,14 @@ public class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = true;
         MinimizeBox = false;
-        MinimumSize = new Size(1096, 432);
+        MinimumSize = new Size(Scaled(1096), Scaled(432));
         StartPosition = FormStartPosition.CenterScreen;
         AutoScroll = false;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(1080, 384);
+        // 页面内部全是按 96 DPI 写的绝对像素：关掉自动缩放，改在建完界面后统一按 UiScale 缩一次。
+        // 否则 AutoScale 只放大窗框、不放大页面内容，高 DPI 下行距不够、控件互相压住。
+        AutoScaleMode = AutoScaleMode.None;
+        ClientSize = new Size(Scaled(1080), Scaled(384));
         TopMost = true;
         Font = new Font("Microsoft YaHei UI", 9f);
 
@@ -111,7 +113,7 @@ public class SettingsForm : Form
     private void BuildUi()
     {
         const int gw = 1020;
-        var tabs = new TabControl { Location = new Point(8, 8), Size = new Size(1064, 320), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+        var tabs = new TabControl { Location = new Point(Scaled(8), Scaled(8)), Size = new Size(Scaled(1064), Scaled(320)), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
         _tabs = tabs;
         var appearancePage = new TabPage("外观");
         var positionPage = new TabPage("位置");
@@ -137,17 +139,18 @@ public class SettingsForm : Form
         }
         Resize += (s, e) => LayoutGroups();
         Shown += (s, e) => LayoutGroups();
+        ScaleBuiltLayout();
         NormalizeRows();
         TightenGroups();
         LayoutGroups();
         FitWindowToContent();
 
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(8, 7, 12, 7) };
-        var okBtn = new Button { Text = "确定", Width = 86, Dock = DockStyle.Right };
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = Scaled(48), Padding = new Padding(Scaled(8), Scaled(7), Scaled(12), Scaled(7)) };
+        var okBtn = new Button { Text = "确定", Width = Scaled(86), Dock = DockStyle.Right };
         okBtn.Click += (s, e) => Close();
-        var resetBtn = new Button { Text = "恢复默认", Width = 92, Dock = DockStyle.Right };
+        var resetBtn = new Button { Text = "恢复默认", Width = Scaled(92), Dock = DockStyle.Right };
         resetBtn.Click += (s, e) => ResetToDefaults();
-        var exitBtn = new Button { Text = "退出程序", Width = 92, Dock = DockStyle.Left };
+        var exitBtn = new Button { Text = "退出程序", Width = Scaled(92), Dock = DockStyle.Left };
         exitBtn.Click += (s, e) => _main.CleanExit();
         footer.Controls.Add(okBtn);
         footer.Controls.Add(resetBtn);
@@ -529,12 +532,13 @@ public class SettingsForm : Form
         _scaleLbl = AddLabel(surface, "100%", x + 358, y + 4);
         y += RowTrack;
         AddLabel(surface, "窗口尺寸（0=自适应）：", x, y + 4);
-        _widthNum = AddNum(surface, x + 174, y, 72, 0, 4000, 1);
+        AddLabel(surface, "宽：", x + 164, y + 4);
+        _widthNum = AddNum(surface, x + 194, y, 66, 0, 4000, 1);
         _widthNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.WindowWidth = (int)_widthNum.Value; _main.ApplyAppearance(); } };
-        AddLabel(surface, "高：", x + 250, y + 4);
-        _heightNum = AddNum(surface, x + 282, y, 72, 0, 4000, 1);
+        AddLabel(surface, "高：", x + 264, y + 4);
+        _heightNum = AddNum(surface, x + 292, y, 66, 0, 4000, 1);
         _heightNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.WindowHeight = (int)_heightNum.Value; _main.ApplyAppearance(); } };
-        var resetBtn = new Button { Text = "重置", Location = new Point(x + 362, y - 2), Width = 52, Height = 26 };
+        var resetBtn = new Button { Text = "重置", Location = new Point(x + 368, y - 2), Width = 52, Height = 26 };
         resetBtn.Click += (s, e) =>
         {
             _loading = true;
@@ -803,6 +807,32 @@ public class SettingsForm : Form
         return g;
     }
 
+    /// <summary>按当前 DPI 缩放页面内的绝对像素布局（96 DPI 为基准，100% 时原样不动）</summary>
+    private void ScaleBuiltLayout()
+    {
+        if (_tabs == null) return;
+        float s = UiScale();
+        if (Math.Abs(s - 1f) < 0.001f) return;
+        foreach (TabPage page in _tabs.TabPages) ScaleLayoutChildren(page, s);
+    }
+
+    private static void ScaleLayoutChildren(Control parent, float s)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            c.Location = new Point((int)Math.Round(c.Location.X * s), (int)Math.Round(c.Location.Y * s));
+            if (!c.AutoSize)
+            {
+                int w = (int)Math.Round(c.Width * s);
+                int h = (int)Math.Round(c.Height * s);
+                // 组合框/数字框的高度由字体度量决定，写死会在高 DPI 下把文字切掉
+                if (c is ComboBox || c is NumericUpDown) c.Width = w;
+                else c.Size = new Size(w, Math.Max(c.Height, h));
+            }
+            if (c.HasChildren) ScaleLayoutChildren(c, s);
+        }
+    }
+
     /// <summary>按行带把控件垂直居中：先按原始坐标聚类成行，含滑块的行用 46px，其余 32px</summary>
     private void NormalizeRows()
     {
@@ -817,12 +847,12 @@ public class SettingsForm : Form
                 int bandTop = items[i].Top;
                 int j = i;
                 bool hasTrack = false;
-                while (j < items.Count && items[j].Top - bandTop <= 8)
+                while (j < items.Count && items[j].Top - bandTop <= Scaled(8))
                 {
                     if (items[j] is TrackBar) hasTrack = true;
                     j++;
                 }
-                int bandH = hasTrack ? RowTrack : RowH;
+                int bandH = hasTrack ? Scaled(RowTrack) : Scaled(RowH);
                 for (int k = i; k < j; k++)
                 {
                     int offset = (bandH - items[k].Height) / 2;
@@ -893,6 +923,15 @@ public class SettingsForm : Form
     /// <summary>当前 DPI 相对 96 DPI 的缩放比；布局常量必须一起缩放，否则高 DPI 下窗口高度会被算小</summary>
     private float UiScale()
     {
+        // 关掉 AutoScale 后 CurrentAutoScaleDimensions 可能恒等于 96，直接问屏幕更可靠
+        try
+        {
+            using (var g = Graphics.FromHwnd(IntPtr.Zero))
+            {
+                if (g.DpiX > 0) return g.DpiX / 96f;
+            }
+        }
+        catch { }
         SizeF current = CurrentAutoScaleDimensions;
         if (current.Width <= 0) return 1f;
         return current.Width / 96f;
@@ -969,8 +1008,9 @@ public class SettingsForm : Form
                     lb.ForeColor = lb.ForeColor == Color.Gray || lb.ForeColor == Color.Empty ? foreSoft : fore;
                     break;
                 case ComboBox cb:
+                    // 不能用 FlatStyle.Flat：扁平下拉框的边框是用父容器背景色画的，
+                    // 白底分组框上等于把边框画成白色，只剩一个悬空的箭头按钮
                     cb.BackColor = inputBack; cb.ForeColor = inputFore;
-                    cb.FlatStyle = FlatStyle.Flat;
                     break;
                 case NumericUpDown n:
                     n.BackColor = inputBack; n.ForeColor = inputFore;

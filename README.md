@@ -49,5 +49,5 @@ powershell -ExecutionPolicy Bypass -File ".\source\Timedis-bate\build.ps1"
 - 仓库只提交源码、文档与已编译成品，不含任何运行时的配置、日志或个人数据。
 - 完整功能说明、命令行参数、配置项见 `source/Timedis/td/README.md`；Timedis-bate 的差异见 `source/Timedis-bate/README.md`。
 - 两个版本配置独立，可装在同一台机器上。
-- `release/timedis V1.0.4/` 与 `release/timedis-bate V1.1.0/` 下的 exe 均由本仓库最新源码用 .NET SDK 编译生成，已逐项核对产物与配套配置；本轮未在 Windows 真机或模拟器中运行复测。
+- `release/timedis V1.0.4/` 与 `release/timedis-bate V1.1.0/` 下的 exe 均由本仓库最新源码用 .NET SDK 编译生成，已逐项核对产物与配套配置；本轮已在 Windows 真机（2560×1440、125% 缩放、.NET Framework 4.8）上运行复测：设置页六个页签、时钟显示、命令行开关均正常。
 - 两版暂未附带许可证文件（LICENSE）。

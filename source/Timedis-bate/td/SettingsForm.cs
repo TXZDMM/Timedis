@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -607,6 +607,7 @@ public class SettingsForm : Form
         // 行：窗口尺寸
         var sRow4 = NewRow(surface, RowH);
         AddLabel(sRow4, "窗口尺寸：", 76);
+        AddSpanLabel(sRow4, "宽：", 34);
         _widthNum = AddNum(sRow4, 72, 0, 4000, 1);
         _widthNum.ValueChanged += (s, e) => { if (!_loading) { _cfg.WindowWidth = (int)_widthNum.Value; _main.ApplyAppearance(); } };
         AddSpanLabel(sRow4, "高：", 34);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -243,7 +243,7 @@ public class MainForm : Form
             && _cfg.WindowY != AppConfig.WindowCoordUnset)
             SyncScreenIndex(new Point(_cfg.WindowX, _cfg.WindowY), Size);
         ApplyPosition(false);
-        ApplyTopmost(_cfg.Topmost, save: false);
+        ApplyTopmost(_cfg.Topmost, save: false, log: false);
     }
 
     protected override void OnShown(EventArgs e)
@@ -1278,37 +1278,27 @@ public class MainForm : Form
     /// <summary>提醒文字超出可用宽度时逐级缩小字号（最低 40%）；先用最小字号探测，极长文本不再重复测 12 次</summary>
     private Font FitNoticeFont(string text, float maxContentWidth)
     {
-        if (maxContentWidth <= 0) return _font;
+        if (maxContentWidth <= 0 || string.IsNullOrEmpty(text)) return _font;
         SizeF sz = _measureGfx.MeasureString(text, _font, PointF.Empty, StringFormat.GenericTypographic);
         if (sz.Width <= maxContentWidth) return _font;
 
-        const int count = 12; // 0.95, 0.90 ... 0.40
-        var minFont = new Font(_font.FontFamily, _font.Size * 0.40f, _font.Style, GraphicsUnit.Pixel);
-        SizeF minSz = _measureGfx.MeasureString(text, minFont, PointF.Empty, StringFormat.GenericTypographic);
-        if (minSz.Width > maxContentWidth) return minFont;
-        minFont.Dispose();
-
-        int lo = 0, hi = count - 1;
-        Font? bestFit = null;
-        while (lo <= hi)
+        // 按实际需要的比例直接算缩放系数（旧实现最低只到 40%，再长的文本整段被裁掉，
+        // 与 README「自动缩小保证完整可见」不符）。下限 25%，仍放不下才交给绘制端裁切。
+        const float floorScale = 0.25f;
+        float scale = Math.Max(floorScale, Math.Min(1f, maxContentWidth / Math.Max(1f, sz.Width)));
+        var font = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
+        // 字体度量不是严格线性，量一遍再校正，最多 4 轮
+        for (int i = 0; i < 4; i++)
         {
-            int mid = (lo + hi) / 2;
-            float scale = 0.95f - 0.05f * mid;
-            var candidate = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
-            SizeF measured = _measureGfx.MeasureString(text, candidate, PointF.Empty, StringFormat.GenericTypographic);
-            if (measured.Width <= maxContentWidth)
-            {
-                bestFit?.Dispose();
-                bestFit = candidate;
-                hi = mid - 1;
-            }
-            else
-            {
-                candidate.Dispose();
-                lo = mid + 1;
-            }
+            SizeF m = _measureGfx.MeasureString(text, font, PointF.Empty, StringFormat.GenericTypographic);
+            if (m.Width <= maxContentWidth) break;
+            float next = Math.Max(floorScale, scale * maxContentWidth / Math.Max(1f, m.Width));
+            if (Math.Abs(next - scale) < 0.01f) break;
+            scale = next;
+            font.Dispose();
+            font = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
         }
-        return bestFit ?? new Font(_font.FontFamily, _font.Size * 0.40f, _font.Style, GraphicsUnit.Pixel);
+        return font;
     }
 
     private BannerWindow EnsureBannerWindow()
@@ -1500,12 +1490,16 @@ public class MainForm : Form
                 (rule.RepeatMode == ClockRepeatMode.Once && rule.LastTriggeredDate != DateTime.MinValue) ||
                 rule.LastTriggeredDate.Date == now.Date) continue;
             // 宽限窗口补触发：休眠/未运行跨过设定分钟后，只要还在 10 分钟内就补一次…
-            DateTime scheduledToday = now.Date.AddMinutes(rule.TimeMinutes);
-            if (now < scheduledToday) continue;
-            if ((now - scheduledToday).TotalMinutes > MissedGraceMinutes) continue;
+            // 跨零点：此刻已过零点时，「昨天那一场」同样是候选，否则 23:58 的提醒在 00:03 永远等不到
+            DateTime scheduled = now.Date.AddMinutes(rule.TimeMinutes);
+            if (now < scheduled) scheduled = scheduled.AddDays(-1);
+            if ((now - scheduled).TotalMinutes > MissedGraceMinutes) continue;
+            // 该场次已经触发过就不再补：记录的是“场次日期”，不是“今天”，跨零点补响不会顶掉今晚那一场
+            if (rule.LastTriggeredDate.Date >= scheduled.Date) continue;
+            DateTime fireDay = scheduled.Date;
             bool dayMatches = rule.DayMode == ClockDayMode.EveryDay ||
-                (rule.DayMode == ClockDayMode.Weekdays && now.DayOfWeek >= DayOfWeek.Monday && now.DayOfWeek <= DayOfWeek.Friday) ||
-                (rule.DayMode == ClockDayMode.SpecificDate && rule.SpecificDate.Date == now.Date);
+                (rule.DayMode == ClockDayMode.Weekdays && fireDay.DayOfWeek >= DayOfWeek.Monday && fireDay.DayOfWeek <= DayOfWeek.Friday) ||
+                (rule.DayMode == ClockDayMode.SpecificDate && rule.SpecificDate.Date == fireDay);
             if (!dayMatches) continue;
             if (rule.DisplaySeconds <= 0)
             {
@@ -1513,7 +1507,7 @@ public class MainForm : Form
                 ConfigStore.Log("提醒显示时长为 0，已跳过：" + rule.Text);
                 continue;
             }
-            rule.LastTriggeredDate = now.Date;
+            rule.LastTriggeredDate = fireDay;
             _pendingRules.Enqueue(rule);
             enqueued = true;
         }
@@ -2891,12 +2885,13 @@ public class MainForm : Form
             Native.SWP_NOACTIVATE);
     }
 
-    public void ApplyTopmost(bool on, bool save = true)
+    public void ApplyTopmost(bool on, bool save = true, bool log = true)
     {
         _cfg.Topmost = on;
         // 同步基类属性：CreateParams 只在建窗时读取 TopMost…
         if (TopMost != on) TopMost = on;
-        ConfigStore.Log("设置变更：始终置顶=" + on);
+        // 启动时也走这里，但那是还原配置而不是“用户改了设置”，不写日志免得每次启动都留一条噪声
+        if (log) ConfigStore.Log("设置变更：始终置顶=" + on);
         if (IsHandleCreated)
         {
             Native.SetWindowPos(Handle, on ? Native.HWND_TOPMOST : Native.HWND_NOTOPMOST,
