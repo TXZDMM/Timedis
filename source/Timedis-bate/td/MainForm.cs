@@ -1728,18 +1728,20 @@ public class MainForm : Form
             int tileScreenX = dirRight ? _baseLocation.X + _avoidBaseWidth : _baseLocation.X - _avoidTileSize;
             int tileScreenY = dirUp ? _baseLocation.Y - _avoidTileSize : _baseLocation.Y + _avoidBaseHeight;
             _avoidTileScreenLocation = new Point(tileScreenX, tileScreenY);
-            Bounds = new Rectangle(_avoidTileScreenLocation, new Size(_avoidTileSize, _avoidTileSize));
-            _avoidCanvasActive = false;
-            _avoidCompact = true;
-            _avoidUnfolding = false;
-            _avoidProgress = 1f;
             _avoidHideAfter = DateTime.Now.AddSeconds(_cfg.MouseAvoidanceDelaySeconds);
-            _forceRedraw = true;
+            // 折叠也走一遍动画：以前是瞬间跳到小方块，展开却有动画，同一次交互两种观感
+            BeginAvoidAnimation(unfolding: false);
         }
 
     }
 
     private void BeginAvoidUnfold()
+    {
+        BeginAvoidAnimation(unfolding: true);
+    }
+
+    /// <summary>躲避动画的画布准备：时钟与折叠方块都在同一张画布上，进度 0=完整时钟、1=折叠方块</summary>
+    private void BeginAvoidAnimation(bool unfolding)
     {
         int canvasX = Math.Min(_baseLocation.X, _avoidTileScreenLocation.X);
         int canvasY = Math.Min(_baseLocation.Y, _avoidTileScreenLocation.Y);
@@ -1749,13 +1751,14 @@ public class MainForm : Form
         _avoidSourceY = _baseLocation.Y - canvasY;
         _avoidTileX = _avoidTileScreenLocation.X - canvasX;
         _avoidTileY = _avoidTileScreenLocation.Y - canvasY;
-        Bounds = new Rectangle(canvasX, canvasY, canvasRight - canvasX, canvasBottom - canvasY);
         _avoidCompact = false;
         _avoidCanvasActive = true;
-        _avoidUnfolding = true;
-        _avoidProgress = 1f;
+        _avoidUnfolding = unfolding;
+        _avoidProgress = unfolding ? 1f : 0f;
+        Bounds = new Rectangle(canvasX, canvasY, canvasRight - canvasX, canvasBottom - canvasY);
         _forceRedraw = true;
         UpdateMotionTimer();
+        RenderFrame();
     }
 
     private void RenderFrame()
@@ -1819,7 +1822,8 @@ public class MainForm : Form
                 {
                     var state = g.Save();
                     g.SetClip(clip, CombineMode.Intersect);
-                    DrawClockContent(g, source, drawTime: false);
+                    // 动画期间也要画时钟本体，否则展开时先看到一块没有数字的空白矩形
+                    DrawClockContent(g, source, drawTime: true);
                     g.Restore(state);
                 }
                 DrawFoldedTile(g, _avoidTileX, _avoidTileY, _avoidTileSize, t);

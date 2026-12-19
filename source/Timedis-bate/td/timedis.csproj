@@ -14,6 +14,9 @@
     <ApplicationIcon Condition="Exists('$(MSBuildProjectDirectory)\assets\app.ico')">$(MSBuildProjectDirectory)\assets\app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <Version>1.1.0</Version>
+    <!-- 产物在仓库外编译，嵌进去的提交号会和实际源码脱节，版本信息只保留语义版本 -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
     <FileVersion>1.1.0.0</FileVersion>
     <AssemblyVersion>1.1.0.0</AssemblyVersion>
     <Product>Timedis-bate</Product>

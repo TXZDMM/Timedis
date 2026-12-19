@@ -82,6 +82,12 @@ internal static class JsonMini
     {
         var c = new AppConfig();
         if (string.IsNullOrEmpty(json)) return c;
+        // 结构自检：写盘中断留下的半截文件仍然能匹配到若干字段，以前会被当成合法配置静默吃默认值。
+        // 正常配置一定以 { 开头、以 } 结尾（字段多少不影响），所以只查首尾括号，不会把旧版配置误判成损坏。
+        string trimmed = json.Trim();
+        if (trimmed.Length == 0) return c;
+        if (trimmed[0] != '{' || trimmed[trimmed.Length - 1] != '}')
+            throw new FormatException("配置文件不完整（缺少首尾花括号），可能写入被中断");
         // 只解析顶层字段：ClockRules 数组里的条目字段不能反过来覆盖顶层配置
         int rulesIndex = json.IndexOf("\"ClockRules\"", StringComparison.Ordinal);
         string topLevel = rulesIndex > 0 ? json.Substring(0, rulesIndex) : json;
