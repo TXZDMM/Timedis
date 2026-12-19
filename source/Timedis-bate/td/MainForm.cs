@@ -812,7 +812,7 @@ public class MainForm : Form
         switch ((Cmd)cmd)
         {
             case Cmd.Exit: CleanExit(); break;
-            case Cmd.OpenSettings: ShowSettings(); break;
+            case Cmd.OpenSettings: ScheduleShowSettings(); break;
             case Cmd.TogglePierce: ApplyPierce(ResolveBool(d, _cfg.MousePierce)); break;
             case Cmd.ToggleTopmost: ApplyTopmost(ResolveBool(d, _cfg.Topmost)); break;
             case Cmd.ToggleSeconds: ApplySeconds(ResolveBool(d, _cfg.ShowSeconds)); break;
@@ -3029,6 +3029,21 @@ public class MainForm : Form
     private void SyncSettings() => _settingsForm?.RefreshFromConfig();
 
     // 设置面板
+
+    /// <summary>命令行打开设置：先让消息处理快速返回，再在 UI 消息循环里构造设置窗体</summary>
+    private void ScheduleShowSettings()
+    {
+        if (IsDisposed) return;
+        try
+        {
+            if (IsHandleCreated) BeginInvoke(new Action(ShowSettings));
+            else ShowSettings();
+        }
+        catch (InvalidOperationException)
+        {
+            if (!IsDisposed) ShowSettings();
+        }
+    }
 
     public void ShowSettings()
     {

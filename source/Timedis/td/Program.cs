@@ -337,7 +337,7 @@ internal static class Program
                 return false;
         }
 
-        if (notRunning) ShowNotRunning("命令未送达：时钟未运行，或目标进程权限更高被系统拦截。");
+        if (notRunning) ShowNotRunning("命令未送达：未找到正在运行的时钟，或目标进程未接受控制消息。");
         return true;
     }
 

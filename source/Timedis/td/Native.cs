@@ -82,12 +82,9 @@ internal static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
-    public const uint SMTO_BLOCK = 0x0001;
-    public const uint SMTO_ABORTIFHUNG = 0x0002;
-
-    /// <summary>带超时的 SendMessage：目标卡死或权限更高时不至于让命令行一直挂住</summary>
+    /// <summary>异步投递窗口消息：不等待目标 UI 线程处理，避免建窗耗时触发超时误报</summary>
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+    public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);

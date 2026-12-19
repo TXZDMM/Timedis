@@ -1153,13 +1153,14 @@ public class SettingsForm : Form
         if (prop != null && prop.CanWrite) prop.SetValue(c, false, null);
     }
 
-    private static Label AddLabel(FlowLayoutPanel row, string text, int labelWidth)
+    /// <summary>标签随当前字体/DPI 自动量宽；MinimumSize 只负责保持 96 DPI 设计基准下的列对齐</summary>
+    private Label AddLabel(FlowLayoutPanel row, string text, int labelWidth)
     {
         var l = new Label
         {
             Text = text,
-            AutoSize = false,
-            Width = labelWidth,
+            AutoSize = true,
+            MinimumSize = new Size(Scaled(labelWidth), 0),
             TextAlign = ContentAlignment.MiddleRight,
             Margin = new Padding(0, 0, 8, 0),
         };
@@ -1167,13 +1168,13 @@ public class SettingsForm : Form
         return l;
     }
 
-    private static Label AddSpanLabel(FlowLayoutPanel row, string text, int width)
+    private Label AddSpanLabel(FlowLayoutPanel row, string text, int width)
     {
         var l = new Label
         {
             Text = text,
-            AutoSize = false,
-            Width = width,
+            AutoSize = true,
+            MinimumSize = new Size(Scaled(width), 0),
             TextAlign = ContentAlignment.MiddleLeft,
             Margin = new Padding(8, 0, 0, 0),
         };

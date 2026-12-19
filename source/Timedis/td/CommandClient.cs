@@ -54,18 +54,17 @@ public static class CommandClient
         return BitConverter.ToString(bytes, 0, 6).Replace("-", "");
     }
 
-    /// <summary>发送命令</summary>
+    /// <summary>发送命令：只投递到目标窗口队列，不等待 UI 线程处理完成</summary>
     public static bool Send(Cmd cmd, int data = -1)
     {
         IntPtr hwnd = FindMainWindow();
         if (hwnd == IntPtr.Zero) return false;
 
         _msgId ??= Native.RegisterWindowMessage(CmdMessageName);
-        // UIPI 会拦截低权限进程发给高权限窗口的消息：必须看返回值，不能只要找到窗口就算成功
-        IntPtr result;
-        IntPtr ok = Native.SendMessageTimeout(hwnd, _msgId.Value, (IntPtr)(int)cmd, (IntPtr)data,
-            Native.SMTO_BLOCK | Native.SMTO_ABORTIFHUNG, 3000, out result);
-        return ok != IntPtr.Zero;
+        if (_msgId.Value == 0) return false;
+        // UIPI 会拦截低权限进程发给高权限窗口的消息：投递失败必须返回 false，不能只看是否找到窗口
+        // 用 PostMessage 而不是阻塞式 SendMessageTimeout，避免首次构造设置窗体耗时较长被误判为未送达
+        return Native.PostMessage(hwnd, _msgId.Value, (IntPtr)(int)cmd, (IntPtr)data);
     }
 
     private static IntPtr FindMainWindow()
