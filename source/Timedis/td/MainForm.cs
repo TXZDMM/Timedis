@@ -616,6 +616,11 @@ public class MainForm : Form
         int minPanel = Math.Min(_noticeBaseWidth, maxPanel);
         _noticePanelWidth = Math.Min(Math.Max(minPanel, wantedPanel), maxPanel);
 
+        // 字号已缩到下限仍放不下时，绘制端会裁掉末尾：以前是静默裁切，用户以为文字丢了
+        int fitContentWidth = Math.Max(1, _noticePanelWidth - _pad * 2 - _cfg.OutlineWidth * 2);
+        if (noticeSize.Width > fitContentWidth + 1)
+            ConfigStore.Log("提醒文字过长：已缩到最小字号仍超出面板宽度，末尾会被裁切，请精简文字");
+
         _noticeProgress = 0f;
         _noticeClosing = false;
         _noticeTextColor = _cfg.TextColor;

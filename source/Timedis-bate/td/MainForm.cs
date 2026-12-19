@@ -1133,6 +1133,10 @@ public class MainForm : Form
                 CacheSingleNoticeLine(rule.Text ?? "", noticeSize);
                 wantedPanel = (int)Math.Ceiling(noticeSize.Width) + _pad * 2 + _cfg.OutlineWidth * 2;
                 _noticePanelWidth = Math.Min(Math.Max(minPanel, wantedPanel), maxPanel);
+                // 既没开自动换行也没开滚动时，超长文字只能被裁切：日志里点明，别让用户以为是丢字
+                int fitContentWidth = Math.Max(1, _noticePanelWidth - _pad * 2 - _cfg.OutlineWidth * 2);
+                if (noticeSize.Width > fitContentWidth + 1)
+                    ConfigStore.Log("提醒文字过长：已缩到最小字号仍超出面板宽度，末尾会被裁切；可开启“自动换行”或给该规则开启“滚动显示”");
             }
 
             _noticePanelHeight = panelH;
