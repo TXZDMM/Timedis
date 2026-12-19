@@ -41,4 +41,8 @@ powershell -ExecutionPolicy Bypass -File ".\source\Timedis-bate\build.ps1"
 
 脚本会依次编译 net40 / net45 / net46 / net47 / net48 五个目标，产物按本目录的命名规则落在各自的 `dist\` 下。需要 Windows + .NET SDK（4.8 或更高），Linux 上也能交叉编译，但没验证过运行。
 
-`release\timedis V1.0.4\` 与 `release\timedis-bate V1.1.0\` 下的 exe 均由本仓库最新源码用 .NET SDK 编译生成，已逐项核对产物与配套配置；本轮未在 Windows 真机或模拟器中运行复测。脚本重建的结果不会自动覆盖本目录。
+`release\timedis V1.0.4\` 与 `release\timedis-bate V1.1.0\` 下的 exe 均由本仓库最新源码用 .NET SDK 编译生成，已逐项核对产物与配套配置。
+
+net4.8 变体已在 Windows 真机（2560×1440、125% 缩放、.NET Framework 4.8）上跑过：两版设置页六个页签、时钟本体、一条 67 字长提醒、鼠标躲避的折叠与展开动画，均现场截图核对；配置写入被中断时能备份成 `.corrupt-时间戳` 并回落到默认设置，也已实测。net4.0 / 4.5 / 4.6 / 4.7 变体本轮只核对了编译产物与配置文件，未在真机逐项点开界面。
+
+脚本重建的结果不会自动覆盖本目录。
