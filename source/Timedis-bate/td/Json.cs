@@ -118,18 +118,13 @@ internal static class JsonMini
     public static AppConfig DeserializeConfig(string json)
     {
         var c = new AppConfig();
-        if (string.IsNullOrEmpty(json)) return c;
-        // 结构自检：写盘中断留下的半截文件仍然能匹配到若干字段，以前会被当成合法配置静默吃默认值。
-        // 正常配置一定以 { 开头、以 } 结尾（字段多少不影响），所以只查首尾括号，不会把旧版配置误判成损坏。
-        string trimmed = json.Trim();
-        if (trimmed.Length == 0) return c;
-        if (trimmed[0] != '{' || trimmed[trimmed.Length - 1] != '}')
-            throw new FormatException("配置文件不完整（缺少首尾花括号），可能写入被中断");
+        if (json == null) throw new FormatException("配置文件为空");
+        ValidateConfigJson(json);
         // 只解析顶层字段：ClockRules 数组里的条目字段不能反过来覆盖顶层配置
         int rulesIndex = json.IndexOf("\"ClockRules\"", StringComparison.Ordinal);
         string topLevel = rulesIndex > 0 ? json.Substring(0, rulesIndex) : json;
         foreach (Match m in Regex.Matches(topLevel,
-            "\"([A-Za-z0-9_]+)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?|true|false|null)"))
+            "\"([A-Za-z0-9_]+)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|\\{|\\[|-?\\d+(?:\\.\\d+)?|true|false|null)"))
         {
             string key = m.Groups[1].Value;
             string raw = m.Groups[2].Value;
@@ -151,7 +146,7 @@ internal static class JsonMini
                     case "WindowScalePercent": c.WindowScalePercent = ParseInt(raw, c.WindowScalePercent); break;
                     case "WindowWidth": c.WindowWidth = ParseInt(raw, c.WindowWidth); break;
                     case "WindowHeight": c.WindowHeight = ParseInt(raw, c.WindowHeight); break;
-                    case "Position": { string s = ParseString(raw); if (Enum.TryParse(s, true, out PositionPreset pp)) c.Position = pp; break; }
+                    case "Position": c.Position = ParseEnum(raw, c.Position); break;
                     case "WindowX": c.WindowX = ParseInt(raw, c.WindowX); break;
                     case "WindowY": c.WindowY = ParseInt(raw, c.WindowY); break;
                     case "ScreenIndex": c.ScreenIndex = ParseInt(raw, c.ScreenIndex); break;
@@ -166,18 +161,18 @@ internal static class JsonMini
                     case "AllowMultipleInstances": c.AllowMultipleInstances = ParseBool(raw, c.AllowMultipleInstances); break;
                     case "ShowAmPm": c.ShowAmPm = ParseBool(raw, c.ShowAmPm); break;
                     case "ShowDate": c.ShowDate = ParseBool(raw, c.ShowDate); break;
-                    case "DatePosition": { string s = ParseString(raw); if (Enum.TryParse(s, true, out DatePosition pos)) c.DatePosition = pos; break; }
+                    case "DatePosition": c.DatePosition = ParseEnum(raw, c.DatePosition); break;
                     case "ShowYear": c.ShowYear = ParseBool(raw, c.ShowYear); break;
                     case "ShowMonth": c.ShowMonth = ParseBool(raw, c.ShowMonth); break;
                     case "ShowDay": c.ShowDay = ParseBool(raw, c.ShowDay); break;
                     case "ShowWeekday": c.ShowWeekday = ParseBool(raw, c.ShowWeekday); break;
                     case "AllowOffscreenText": c.AllowOffscreenText = ParseBool(raw, c.AllowOffscreenText); break;
-                    case "ClockTextAlign": { string s = ParseString(raw); if (Enum.TryParse(s, true, out TextAlignMode align)) c.ClockTextAlign = align; break; }
-                    case "DateTextAlign": { string s = ParseString(raw); if (Enum.TryParse(s, true, out TextAlignMode align)) c.DateTextAlign = align; break; }
-                    case "TimeCalibration": { string s = ParseString(raw); if (Enum.TryParse(s, true, out TimeCalibrationMode mode)) c.TimeCalibration = mode; break; }
+                    case "ClockTextAlign": c.ClockTextAlign = ParseEnum(raw, c.ClockTextAlign); break;
+                    case "DateTextAlign": c.DateTextAlign = ParseEnum(raw, c.DateTextAlign); break;
+                    case "TimeCalibration": c.TimeCalibration = ParseEnum(raw, c.TimeCalibration); break;
                     case "TimeServer": c.TimeServer = ParseString(raw); break;
-                    case "TemporaryDisabledUntil": { DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime until); c.TemporaryDisabledUntil = until; break; }
-                    case "DisabledForDate": { DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime disabledDate); c.DisabledForDate = disabledDate; break; }
+                    case "TemporaryDisabledUntil": c.TemporaryDisabledUntil = ParseDateValue(raw, c.TemporaryDisabledUntil, DateTimeStyles.RoundtripKind); break;
+                    case "DisabledForDate": c.DisabledForDate = ParseDateValue(raw, c.DisabledForDate, DateTimeStyles.None); break;
                     case "PixelShiftEnabled": c.PixelShiftEnabled = ParseBool(raw, c.PixelShiftEnabled); break;
                     case "PixelShiftAmplitude": c.PixelShiftAmplitude = ParseInt(raw, c.PixelShiftAmplitude); break;
                     case "PixelShiftIntervalSeconds": c.PixelShiftIntervalSeconds = ParseInt(raw, c.PixelShiftIntervalSeconds); break;
@@ -185,7 +180,7 @@ internal static class JsonMini
                     case "LayerVideo": c.LayerVideo = ParseBool(raw, c.LayerVideo); break;
                     case "LayerClassroom": c.LayerClassroom = ParseBool(raw, c.LayerClassroom); break;
                     case "AdaptiveWindowState": c.AdaptiveWindowState = ParseBool(raw, c.AdaptiveWindowState); break;
-                    case "AvoidCornerMode": { string s = ParseString(raw); if (Enum.TryParse(s, true, out AvoidCorner corner)) c.AvoidCornerMode = corner; break; }
+                    case "AvoidCornerMode": c.AvoidCornerMode = ParseEnum(raw, c.AvoidCornerMode); break;
                     case "AvoidOffset": c.AvoidOffset = ParseInt(raw, c.AvoidOffset); break;
                     case "HideInFullscreen": c.HideInFullscreen = ParseBool(raw, c.HideInFullscreen); break;
                     case "WrapText": c.WrapText = ParseBool(raw, c.WrapText); break;
@@ -199,7 +194,7 @@ internal static class JsonMini
                     case "BannerScroll": c.BannerScroll = ParseBool(raw, c.BannerScroll); break;
                     case "BannerRightToLeft": c.BannerRightToLeft = ParseBool(raw, c.BannerRightToLeft); break;
                     case "BannerSpeedMs": c.BannerSpeedMs = ParseInt(raw, c.BannerSpeedMs); break;
-                    case "NoticeDir": { string s = ParseString(raw); if (Enum.TryParse(s, true, out NoticeDirection dir)) c.NoticeDir = dir; break; }
+                    case "NoticeDir": c.NoticeDir = ParseEnum(raw, c.NoticeDir); break;
                     case "CmdAfterNotice": c.CmdAfterNotice = ParseBool(raw, c.CmdAfterNotice); break;
                     case "CmdText": c.CmdText = ParseString(raw); break;
                     case "CmdAsAdmin": c.CmdAsAdmin = ParseBool(raw, c.CmdAsAdmin); break;
@@ -207,7 +202,11 @@ internal static class JsonMini
                     case "EffectsMigrated": c.EffectsMigrated = ParseBool(raw, c.EffectsMigrated); break;
                 }
             }
-            catch { /* 单个字段解析失败跳过，不影响其他字段 */ }
+            catch (Exception ex)
+            {
+                // 已知字段类型/数值损坏时不再静默跳过：整份配置按损坏隔离并尝试 .bak 恢复
+                throw new FormatException("配置字段 " + key + " 解析失败：" + ex.Message, ex);
+            }
         }
 
         // 规则数组：按花括号深度扫描，文本里出现 { } 也不会破坏结构
@@ -218,23 +217,22 @@ internal static class JsonMini
             {
                 var rule = new ClockRule();
                 foreach (Match field in Regex.Matches(item,
-                    "\"([A-Za-z0-9_]+)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?|true|false|null)"))
+                    "\"([A-Za-z0-9_]+)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|\\{|\\[|-?\\d+(?:\\.\\d+)?|true|false|null)"))
                 {
                     string key = field.Groups[1].Value, raw = field.Groups[2].Value;
                     try
                     {
                         switch (key)
                         {
-                            case "DayMode": Enum.TryParse(ParseString(raw), true, out ClockDayMode day); rule.DayMode = day; break;
-                            case "SpecificDate": DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date); if (date != DateTime.MinValue) rule.SpecificDate = date; break;
+                            case "DayMode": rule.DayMode = ParseEnum(raw, rule.DayMode); break;
+                            case "SpecificDate": rule.SpecificDate = ParseDateValue(raw, rule.SpecificDate, DateTimeStyles.None); break;
                             case "TimeMinutes": rule.TimeMinutes = ParseInt(raw, rule.TimeMinutes); break;
                             case "Text": rule.Text = ParseString(raw); break;
                             case "DisplaySeconds": rule.DisplaySeconds = ParseInt(raw, rule.DisplaySeconds); break;
-                            case "RepeatMode": Enum.TryParse(ParseString(raw), true, out ClockRepeatMode repeat); rule.RepeatMode = repeat; break;
-                            case "EnabledRepeatMode": Enum.TryParse(ParseString(raw), true, out ClockRepeatMode enabledRepeat); rule.EnabledRepeatMode = enabledRepeat; break;
+                            case "RepeatMode": rule.RepeatMode = ParseEnum(raw, rule.RepeatMode); break;
+                            case "EnabledRepeatMode": rule.EnabledRepeatMode = ParseEnum(raw, rule.EnabledRepeatMode); break;
                             case "PlaySound": rule.PlaySound = ParseBool(raw, rule.PlaySound); break;
-                            case "LastTriggeredDate": DateTime.TryParse(ParseString(raw), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime last); rule.LastTriggeredDate = last;
-                                break;
+                            case "LastTriggeredDate": rule.LastTriggeredDate = ParseDateValue(raw, rule.LastTriggeredDate, DateTimeStyles.None); break;
                             case "RepeatNotice": rule.RepeatNotice = ParseBool(raw, rule.RepeatNotice); break;
                             case "RepeatNoticeIntervalSeconds": rule.RepeatNoticeIntervalSeconds = ParseInt(raw, rule.RepeatNoticeIntervalSeconds); break;
                             case "CharByChar": rule.CharByChar = ParseBool(raw, rule.CharByChar); break;
@@ -242,14 +240,17 @@ internal static class JsonMini
                             case "BannerScroll": rule.BannerScroll = ParseBool(raw, rule.BannerScroll); break;
                             case "BannerRightToLeft": rule.BannerRightToLeft = ParseBool(raw, rule.BannerRightToLeft); break;
                             case "BannerSpeedMs": rule.BannerSpeedMs = ParseInt(raw, rule.BannerSpeedMs); break;
-                            case "NoticeDir": Enum.TryParse(ParseString(raw), true, out NoticeDirection dir); rule.NoticeDir = dir; break;
+                            case "NoticeDir": rule.NoticeDir = ParseEnum(raw, rule.NoticeDir); break;
                             case "CustomSoundFile": rule.CustomSoundFile = ParseString(raw); break;
                             case "CmdAfterNotice": rule.CmdAfterNotice = ParseBool(raw, rule.CmdAfterNotice); break;
                             case "CmdText": rule.CmdText = ParseString(raw); break;
                             case "CmdAsAdmin": rule.CmdAsAdmin = ParseBool(raw, rule.CmdAsAdmin); break;
                         }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        throw new FormatException("提醒字段 " + key + " 解析失败：" + ex.Message, ex);
+                    }
                 }
                 c.ClockRules.Add(rule);
             }
@@ -365,9 +366,184 @@ internal static class JsonMini
         return sb.ToString();
     }
 
+
+    // ===== 配置结构校验 =====
+    // 旧实现用正则在文本里“捡”字段，截断/花括号不配对/尾逗号等损坏会被静默忽略并当成默认值。
+    // 这里先用严格的迷你 JSON 语法扫描确认整体结构合法，再交给字段解析；结构损坏直接抛异常，
+    // 由 AppConfig.Load 走“改名 .corrupt-… 保全现场 → 尝试 .bak 恢复 → 否则默认配置”的流程。
+    private static void ValidateConfigJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) throw new FormatException("配置文件为空");
+        if (json[0] == '\uFEFF') json = json.Substring(1);
+        int i = 0;
+        SkipJsonWhitespace(json, ref i);
+        if (i >= json.Length || json[i] != '{') throw new FormatException("配置顶层必须是 JSON 对象");
+        ParseJsonValue(json, ref i, 0);
+        SkipJsonWhitespace(json, ref i);
+        if (i != json.Length) throw new FormatException("JSON 对象结束后存在多余内容");
+        int rulesValue = FindTopLevelValueStart(json, "ClockRules");
+        if (rulesValue >= 0 && json[rulesValue] != '[')
+            throw new FormatException("ClockRules 必须是数组");
+    }
+
+    private static void SkipJsonWhitespace(string s, ref int i)
+    {
+        while (i < s.Length && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) i++;
+    }
+
+    private static void ParseJsonValue(string s, ref int i, int depth)
+    {
+        if (depth > 64) throw new FormatException("JSON 嵌套层数过深");
+        SkipJsonWhitespace(s, ref i);
+        if (i >= s.Length) throw new FormatException("JSON 意外结束");
+        char ch = s[i];
+        if (ch == '{')
+        {
+            i++;
+            SkipJsonWhitespace(s, ref i);
+            if (i < s.Length && s[i] == '}') { i++; return; }
+            while (true)
+            {
+                SkipJsonWhitespace(s, ref i);
+                if (i >= s.Length || s[i] != '"') throw new FormatException("JSON 对象键必须是字符串");
+                ParseJsonString(s, ref i);
+                SkipJsonWhitespace(s, ref i);
+                if (i >= s.Length || s[i] != ':') throw new FormatException("JSON 对象缺少冒号");
+                i++;
+                ParseJsonValue(s, ref i, depth + 1);
+                SkipJsonWhitespace(s, ref i);
+                if (i >= s.Length) throw new FormatException("JSON 对象未闭合");
+                if (s[i] == ',') { i++; continue; }
+                if (s[i] == '}') { i++; return; }
+                throw new FormatException("JSON 对象成员之间缺少逗号");
+            }
+        }
+        if (ch == '[')
+        {
+            i++;
+            SkipJsonWhitespace(s, ref i);
+            if (i < s.Length && s[i] == ']') { i++; return; }
+            while (true)
+            {
+                ParseJsonValue(s, ref i, depth + 1);
+                SkipJsonWhitespace(s, ref i);
+                if (i >= s.Length) throw new FormatException("JSON 数组未闭合");
+                if (s[i] == ',') { i++; continue; }
+                if (s[i] == ']') { i++; return; }
+                throw new FormatException("JSON 数组元素之间缺少逗号");
+            }
+        }
+        if (ch == '"') { ParseJsonString(s, ref i); return; }
+        if (ch == 't') { ExpectJsonLiteral(s, ref i, "true"); return; }
+        if (ch == 'f') { ExpectJsonLiteral(s, ref i, "false"); return; }
+        if (ch == 'n') { ExpectJsonLiteral(s, ref i, "null"); return; }
+        if (ch == '-' || (ch >= '0' && ch <= '9')) { ParseJsonNumber(s, ref i); return; }
+        throw new FormatException("JSON 值格式无效");
+    }
+
+    private static void ParseJsonString(string s, ref int i)
+    {
+        i++; // 跳过起始引号
+        while (i < s.Length)
+        {
+            char c = s[i++];
+            if (c == '"') return;
+            if (c == '\\')
+            {
+                if (i >= s.Length) throw new FormatException("JSON 字符串转义不完整");
+                char e = s[i++];
+                if (e == 'u')
+                {
+                    if (i + 4 > s.Length) throw new FormatException("JSON Unicode 转义不完整");
+                    for (int k = 0; k < 4; k++)
+                    {
+                        char h = s[i + k];
+                        bool hex = (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
+                        if (!hex) throw new FormatException("JSON Unicode 转义无效");
+                    }
+                    i += 4;
+                }
+                else if (e != '"' && e != '\\' && e != '/' && e != 'b' && e != 'f' && e != 'n' && e != 'r' && e != 't')
+                    throw new FormatException("JSON 字符串转义无效");
+            }
+            else if (c < 0x20) throw new FormatException("JSON 字符串包含未转义控制字符");
+        }
+        throw new FormatException("JSON 字符串未闭合");
+    }
+
+    private static void ParseJsonNumber(string s, ref int i)
+    {
+        if (s[i] == '-') i++;
+        if (i >= s.Length) throw new FormatException("JSON 数字不完整");
+        if (s[i] == '0') i++;
+        else if (s[i] >= '1' && s[i] <= '9') { while (i < s.Length && s[i] >= '0' && s[i] <= '9') i++; }
+        else throw new FormatException("JSON 数字格式无效");
+        if (i < s.Length && s[i] == '.')
+        {
+            i++;
+            if (i >= s.Length || s[i] < '0' || s[i] > '9') throw new FormatException("JSON 小数格式无效");
+            while (i < s.Length && s[i] >= '0' && s[i] <= '9') i++;
+        }
+        if (i < s.Length && (s[i] == 'e' || s[i] == 'E'))
+        {
+            i++;
+            if (i < s.Length && (s[i] == '+' || s[i] == '-')) i++;
+            if (i >= s.Length || s[i] < '0' || s[i] > '9') throw new FormatException("JSON 指数格式无效");
+            while (i < s.Length && s[i] >= '0' && s[i] <= '9') i++;
+        }
+    }
+
+    private static void ExpectJsonLiteral(string s, ref int i, string literal)
+    {
+        if (i + literal.Length > s.Length || string.CompareOrdinal(s, i, literal, 0, literal.Length) != 0)
+            throw new FormatException("JSON 字面量无效");
+        i += literal.Length;
+    }
+
+    /// <summary>返回顶层键对应值在 JSON 文本中的起始下标；不存在返回 -1</summary>
+    private static int FindTopLevelValueStart(string json, string key)
+    {
+        int depth = 0;
+        bool inString = false, escape = false;
+        string quotedKey = "\"" + key + "\"";
+        for (int i = 0; i < json.Length; i++)
+        {
+            char ch = json[i];
+            if (inString)
+            {
+                if (escape) escape = false;
+                else if (ch == '\\') escape = true;
+                else if (ch == '"') inString = false;
+                continue;
+            }
+            if (ch == '"')
+            {
+                if (depth == 1 && i + quotedKey.Length <= json.Length &&
+                    string.CompareOrdinal(json, i, quotedKey, 0, quotedKey.Length) == 0)
+                {
+                    int j = i + quotedKey.Length;
+                    SkipJsonWhitespace(json, ref j);
+                    if (j < json.Length && json[j] == ':')
+                    {
+                        j++;
+                        SkipJsonWhitespace(json, ref j);
+                        return j < json.Length ? j : -1;
+                    }
+                }
+                inString = true;
+                continue;
+            }
+            if (ch == '{' || ch == '[') depth++;
+            else if (ch == '}' || ch == ']') depth--;
+        }
+        return -1;
+    }
+
     private static string ParseString(string raw)
     {
         if (raw == "null") return "";
+        if (raw.Length < 2 || raw[0] != '"' || raw[raw.Length - 1] != '"')
+            throw new FormatException("字符串值无效");
         string inner = raw.Substring(1, raw.Length - 2);
         if (inner.IndexOf('\\') < 0) return inner;
         var sb = new StringBuilder(inner.Length);
@@ -398,19 +574,45 @@ internal static class JsonMini
         return sb.ToString();
     }
 
-    private static bool ParseBool(string raw, bool d) =>
-        raw == "true" ? true : raw == "false" ? false : d;
+    private static T ParseEnum<T>(string raw, T fallback) where T : struct
+    {
+        if (raw == "null") return fallback;
+        string s = ParseString(raw);
+        if (!Enum.TryParse<T>(s, true, out T value) || !Enum.IsDefined(typeof(T), value))
+            throw new FormatException("枚举值无效：" + s);
+        return value;
+    }
+
+    private static DateTime ParseDateValue(string raw, DateTime fallback, DateTimeStyles styles)
+    {
+        if (raw == "null") return fallback;
+        string s = ParseString(raw);
+        if (string.IsNullOrWhiteSpace(s)) return fallback;
+        if (!DateTime.TryParse(s, CultureInfo.InvariantCulture, styles, out DateTime value))
+            throw new FormatException("日期值无效：" + s);
+        return value;
+    }
+
+    private static bool ParseBool(string raw, bool d)
+    {
+        if (raw == "null") return d;
+        if (raw == "true") return true;
+        if (raw == "false") return false;
+        throw new FormatException("布尔值无效：" + raw);
+    }
 
     private static int ParseInt(string raw, int d)
     {
         if (raw == "null") return d;
-        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : d;
+        if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v)) return v;
+        throw new FormatException("整数值无效：" + raw);
     }
 
     private static float ParseFloat(string raw, float d)
     {
         if (raw == "null") return d;
-        return float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : d;
+        if (float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float v)) return v;
+        throw new FormatException("小数值无效：" + raw);
     }
 
     // 兼容 .NET Framework 的 Clamp 重载（替代…

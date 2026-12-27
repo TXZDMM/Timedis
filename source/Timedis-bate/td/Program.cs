@@ -57,9 +57,11 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
 
         // 保存失败只提示一次，避免反复弹窗打断使用
-        ConfigStore.SaveFailed += msg => { try { MessageBox.Show(
-            "设置保存失败：" + msg + "\n\n请检查程序所在目录是否可写。", "Timedis-bate",
-            MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { } };
+        ConfigStore.SaveFailed += msg => {
+            if (ConfigStore.SuppressSaveFailurePrompt) return; // 关机/注销期间绝不弹窗阻塞系统
+            try { MessageBox.Show(
+                "设置保存失败：" + msg + "\n\n请检查程序所在目录是否可写。", "Timedis-bate",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { } };
 
         var cfg = LoadConfigOnce();
         using var form = new MainForm(cfg);

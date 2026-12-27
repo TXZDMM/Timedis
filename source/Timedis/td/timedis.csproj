@@ -13,15 +13,15 @@
     <!-- 有图标就打包进 exe：把 ico 放到 td\assets\app.ico 即可，仓库外不引用任何本地路径 -->
     <ApplicationIcon Condition="Exists('$(MSBuildProjectDirectory)\assets\app.ico')">$(MSBuildProjectDirectory)\assets\app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
-    <Version>1.0.4</Version>
-    <!-- 产物在仓库外编译，嵌进去的提交号会和实际源码脱节，版本信息只保留语义版本 -->
-    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <InformationalVersion>$(Version)</InformationalVersion>
-    <FileVersion>1.0.4.0</FileVersion>
-    <AssemblyVersion>1.0.4.0</AssemblyVersion>
+    <Version>1.0.8</Version>
+    <FileVersion>1.0.8.0</FileVersion>
+    <AssemblyVersion>1.0.8.0</AssemblyVersion>
     <Product>Timedis 课堂时钟</Product>
     <Company>Timedis</Company>
     <Description>教学场景轻量级桌面时钟（防误关、命令行控制）</Description>
+    <!-- 版本串只保留纯粹的数值版本号，不自动追加 git 提交哈希（否则会指向父提交，造成“发行提交对不上”）；
+         源码提交与发行提交的对应关系统一记录在 release/README.md 与发行提交说明中 -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>

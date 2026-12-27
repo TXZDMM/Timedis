@@ -6,20 +6,20 @@
 
 | 名称 | 目录 | 当前版本 | 说明 |
 | --- | --- | --- | --- |
-| timedis | `source/Timedis/` | V1.0.4 | 标准版，日常使用选这个 |
-| timedis-bate | `source/Timedis-bate/` | V1.1.0 | 多一组扩展功能（置顶提升、横幅滚动、逐字拉出、提醒后执行命令等），可同机共存 |
+| timedis | `source/Timedis/` | V1.0.8 | 标准版，日常使用选这个 |
+| timedis-bate | `source/Timedis-bate/` | V1.1.4 | 多一组扩展功能（置顶提升、横幅滚动、逐字拉出、提醒后执行命令等），可同机共存 |
 
 ## 目录
 
 ```
-source/Timedis/      timedis V1.0.4 源码（build.ps1、README.md、td/）
-source/Timedis-bate/    timedis-bate V1.1.0 源码（build.ps1、README.md、td/）
+source/Timedis/      timedis V1.0.8 源码（build.ps1、README.md、td/）
+source/Timedis-bate/    timedis-bate V1.1.4 源码（build.ps1、README.md、td/）
 release/             已编译成品，两个版本各 5 个框架
 ```
 
 ## 成品
 
-`release/` 下按 `timedis V版本号_net最低要求.exe` 命名（贝塔版在 timedis 后加 `-bate`），例如 `timedis V1.0.4_net4.0.exe`、`timedis-bate V1.1.0_net4.0.exe`：
+`release/` 下按 `timedis V版本号_net最低要求.exe` 命名（贝塔版在 timedis 后加 `-bate`），例如 `timedis V1.0.8_net4.0.exe`、`timedis-bate V1.1.4_net4.0.exe`：
 
 | 文件 | 适用系统 |
 | --- | --- |
@@ -49,5 +49,5 @@ powershell -ExecutionPolicy Bypass -File ".\source\Timedis-bate\build.ps1"
 - 仓库只提交源码、文档与已编译成品，不含任何运行时的配置、日志或个人数据。
 - 完整功能说明、命令行参数、配置项见 `source/Timedis/td/README.md`；Timedis-bate 的差异见 `source/Timedis-bate/README.md`。
 - 两个版本配置独立，可装在同一台机器上。
-- `release/timedis V1.0.4/` 与 `release/timedis-bate V1.1.0/` 下的 exe 均由本仓库最新源码用 .NET SDK 编译生成，已逐项核对产物与配套配置；本轮已在 Windows 真机（2560×1440、125% 缩放、.NET Framework 4.8）上运行复测：设置页六个页签、时钟显示、命令行开关均正常。
+- `release/timedis V1.0.8/` 与 `release/timedis-bate V1.1.4/` 下的 exe 均由本仓库最新源码用 .NET SDK 编译生成，已逐项核对产物与配套配置；本轮已在 Windows 真机（.NET Framework 4.8）上运行复测：启动存活、单实例保护、命令行开关送达并写入配置、秒数切换与退出均正常。
 - 两版暂未附带许可证文件（LICENSE）。

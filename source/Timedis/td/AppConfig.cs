@@ -127,6 +127,9 @@ public static class ConfigStore
     /// <summary>保存失败时触发一次（同一段失败期只通知一次），用于界面提示</summary>
     public static event Action<string>? SaveFailed;
 
+    /// <summary>系统关机/注销期间抑制保存失败弹窗，避免在关机消息处理中阻塞系统</summary>
+    public static bool SuppressSaveFailurePrompt { get; set; }
+
     /// <summary>目录是否可写（真实写一个探测文件再删除）</summary>
     public static bool ProbeWritable()
     {
@@ -161,11 +164,14 @@ public static class ConfigStore
                 catch (Exception ex)
                 {
                     // 损坏隔离：先改名保全现场，再尝试用 .bak 恢复，最后才退回默认
-                    string stamp = DateTime.Now.ToString("yyyyMMddHHmmss");
+                    // 同一秒内连续损坏（如快速重启）时文件名也不能撞车，否则第二份损坏现场会被新配置覆盖
+                    string stamp = DateTime.Now.ToString("yyyyMMddHHmmssfff");
+                    string quarantine = FilePath + ".corrupt-" + stamp;
+                    for (int n = 2; File.Exists(quarantine); n++) quarantine = FilePath + ".corrupt-" + stamp + "-" + n;
                     try
                     {
-                        File.Move(FilePath, FilePath + ".corrupt-" + stamp);
-                        Log("配置文件损坏，已备份为 " + FilePath + ".corrupt-" + stamp + "：" + ex.Message);
+                        File.Move(FilePath, quarantine);
+                        Log("配置文件损坏，已备份为 " + quarantine + "：" + ex.Message);
                     }
                     catch (Exception moveEx)
                     {
@@ -277,7 +283,7 @@ public static class ConfigStore
         }
         catch (Exception ex)
         {
-            if (!_failureNotified)
+            if (!_failureNotified && !SuppressSaveFailurePrompt)
             {
                 _failureNotified = true;
                 try { SaveFailed?.Invoke(ex.Message); } catch { }

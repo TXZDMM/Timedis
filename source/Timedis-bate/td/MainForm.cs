@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -55,22 +55,15 @@ public class MainForm : Form
     private bool _noticeFromLeft;
     private int _noticeClockOffset;
     private Point _baseLocation;
-    private bool _avoidCanvasActive;
     private bool _avoidCompact;
     private bool _avoidRearmPending;
     private bool _pauseHidden;
     private bool _pauseTestVisible;
     private ToolStripMenuItem? _resumeItem;
-    private bool _avoidUnfolding;
-    private float _avoidProgress;
     private DateTime _lastTopmostProbeAt = DateTime.MinValue;
     private int _avoidBaseWidth;
     private int _avoidBaseHeight;
     private int _avoidTileSize;
-    private int _avoidSourceX;
-    private int _avoidSourceY;
-    private int _avoidTileX;
-    private int _avoidTileY;
     private Point _avoidTileScreenLocation;
     private DateTime _avoidHideAfter;
     private int _noticeBaseHeight;
@@ -243,7 +236,7 @@ public class MainForm : Form
             && _cfg.WindowY != AppConfig.WindowCoordUnset)
             SyncScreenIndex(new Point(_cfg.WindowX, _cfg.WindowY), Size);
         ApplyPosition(false);
-        ApplyTopmost(_cfg.Topmost, save: false, log: false);
+        ApplyTopmost(_cfg.Topmost, save: false);
     }
 
     protected override void OnShown(EventArgs e)
@@ -666,7 +659,7 @@ public class MainForm : Form
     private void UpdatePixelShift()
     {
         if (!_cfg.PixelShiftEnabled) return;
-        if (_activeClockRule != null || _avoidCanvasActive || _avoidCompact) return;
+        if (_activeClockRule != null || _avoidCompact) return;
         int amp = JsonMini.Clamp(_cfg.PixelShiftAmplitude, 1, 2);
         int dx, dy;
         do
@@ -751,9 +744,10 @@ public class MainForm : Form
         switch (m.Msg)
         {
             case Native.WM_QUERYENDSESSION:
-                // 系统准备关机或注销：放行，不能挡住关机
+                // 系统准备关机或注销：立即放行，不做配置写入或任何可能弹窗的操作。
+                // 设置修改平时已即时保存；关机阶段写盘失败不能再触发模态提示阻塞系统关机。
                 _sessionEnding = true;
-                try { ConfigStore.Save(_cfg); } catch { }
+                ConfigStore.SuppressSaveFailurePrompt = true;
                 m.Result = (IntPtr)1;
                 return;
 
@@ -762,11 +756,13 @@ public class MainForm : Form
                 {
                     _sessionEnding = true;
                     _exiting = true;
+                    ConfigStore.SuppressSaveFailurePrompt = true;
                 }
                 else
                 {
-                    // 关机/注销被取消：恢复防误关状态，避免后续 WM_CLOSE 被放行
+                    // 关机/注销被取消：恢复防误关状态和保存失败提示
                     _sessionEnding = false;
+                    ConfigStore.SuppressSaveFailurePrompt = false;
                 }
                 break;
 
@@ -776,8 +772,8 @@ public class MainForm : Form
                 break;
 
             case Native.WM_SYSCOMMAND:
-                // 拦截 Alt+F4 / 系统菜单关闭
-                if ((m.WParam.ToInt64() & 0xFFF0) == Native.SC_CLOSE && !_exiting) return;
+                // 拦截 Alt+F4 / 系统菜单关闭；关机或注销流程中放行
+                if ((m.WParam.ToInt64() & 0xFFF0) == Native.SC_CLOSE && !_exiting && !_sessionEnding) return;
                 break;
 
             case Native.WM_DISPLAYCHANGE:
@@ -1133,10 +1129,6 @@ public class MainForm : Form
                 CacheSingleNoticeLine(rule.Text ?? "", noticeSize);
                 wantedPanel = (int)Math.Ceiling(noticeSize.Width) + _pad * 2 + _cfg.OutlineWidth * 2;
                 _noticePanelWidth = Math.Min(Math.Max(minPanel, wantedPanel), maxPanel);
-                // 既没开自动换行也没开滚动时，超长文字只能被裁切：日志里点明，别让用户以为是丢字
-                int fitContentWidth = Math.Max(1, _noticePanelWidth - _pad * 2 - _cfg.OutlineWidth * 2);
-                if (noticeSize.Width > fitContentWidth + 1)
-                    ConfigStore.Log("提醒文字过长：已缩到最小字号仍超出面板宽度，末尾会被裁切；可开启“自动换行”或给该规则开启“滚动显示”");
             }
 
             _noticePanelHeight = panelH;
@@ -1267,13 +1259,10 @@ public class MainForm : Form
     /// <summary>提醒期间窗口若正处于躲避折叠，先还原成完整时钟再计算面板基准</summary>
     private void RestoreFromAvoidance()
     {
-        if (!_avoidCanvasActive && !_avoidCompact && !_avoidUnfolding) return;
+        if (!_avoidCompact) return;
         int w = _avoidBaseWidth > 0 ? _avoidBaseWidth : Width;
         int h = _avoidBaseHeight > 0 ? _avoidBaseHeight : Height;
-        _avoidCanvasActive = false;
         _avoidCompact = false;
-        _avoidUnfolding = false;
-        _avoidProgress = 0f;
         Bounds = new Rectangle(_baseLocation, new Size(w, h));
         if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
         _forceRedraw = true;
@@ -1282,27 +1271,37 @@ public class MainForm : Form
     /// <summary>提醒文字超出可用宽度时逐级缩小字号（最低 40%）；先用最小字号探测，极长文本不再重复测 12 次</summary>
     private Font FitNoticeFont(string text, float maxContentWidth)
     {
-        if (maxContentWidth <= 0 || string.IsNullOrEmpty(text)) return _font;
+        if (maxContentWidth <= 0) return _font;
         SizeF sz = _measureGfx.MeasureString(text, _font, PointF.Empty, StringFormat.GenericTypographic);
         if (sz.Width <= maxContentWidth) return _font;
 
-        // 按实际需要的比例直接算缩放系数（旧实现最低只到 40%，再长的文本整段被裁掉，
-        // 与 README「自动缩小保证完整可见」不符）。下限 25%，仍放不下才交给绘制端裁切。
-        const float floorScale = 0.25f;
-        float scale = Math.Max(floorScale, Math.Min(1f, maxContentWidth / Math.Max(1f, sz.Width)));
-        var font = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
-        // 字体度量不是严格线性，量一遍再校正，最多 4 轮
-        for (int i = 0; i < 4; i++)
+        const int count = 12; // 0.95, 0.90 ... 0.40
+        var minFont = new Font(_font.FontFamily, _font.Size * 0.40f, _font.Style, GraphicsUnit.Pixel);
+        SizeF minSz = _measureGfx.MeasureString(text, minFont, PointF.Empty, StringFormat.GenericTypographic);
+        if (minSz.Width > maxContentWidth) return minFont;
+        minFont.Dispose();
+
+        int lo = 0, hi = count - 1;
+        Font? bestFit = null;
+        while (lo <= hi)
         {
-            SizeF m = _measureGfx.MeasureString(text, font, PointF.Empty, StringFormat.GenericTypographic);
-            if (m.Width <= maxContentWidth) break;
-            float next = Math.Max(floorScale, scale * maxContentWidth / Math.Max(1f, m.Width));
-            if (Math.Abs(next - scale) < 0.01f) break;
-            scale = next;
-            font.Dispose();
-            font = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
+            int mid = (lo + hi) / 2;
+            float scale = 0.95f - 0.05f * mid;
+            var candidate = new Font(_font.FontFamily, _font.Size * scale, _font.Style, GraphicsUnit.Pixel);
+            SizeF measured = _measureGfx.MeasureString(text, candidate, PointF.Empty, StringFormat.GenericTypographic);
+            if (measured.Width <= maxContentWidth)
+            {
+                bestFit?.Dispose();
+                bestFit = candidate;
+                hi = mid - 1;
+            }
+            else
+            {
+                candidate.Dispose();
+                lo = mid + 1;
+            }
         }
-        return font;
+        return bestFit ?? new Font(_font.FontFamily, _font.Size * 0.40f, _font.Style, GraphicsUnit.Pixel);
     }
 
     private BannerWindow EnsureBannerWindow()
@@ -1491,27 +1490,22 @@ public class MainForm : Form
         foreach (var rule in _cfg.ClockRules)
         {
             if (rule.RepeatMode == ClockRepeatMode.Disabled ||
-                (rule.RepeatMode == ClockRepeatMode.Once && rule.LastTriggeredDate != DateTime.MinValue) ||
-                rule.LastTriggeredDate.Date == now.Date) continue;
-            // 宽限窗口补触发：休眠/未运行跨过设定分钟后，只要还在 10 分钟内就补一次…
-            // 跨零点：此刻已过零点时，「昨天那一场」同样是候选，否则 23:58 的提醒在 00:03 永远等不到
-            DateTime scheduled = now.Date.AddMinutes(rule.TimeMinutes);
-            if (now < scheduled) scheduled = scheduled.AddDays(-1);
-            if ((now - scheduled).TotalMinutes > MissedGraceMinutes) continue;
-            // 该场次已经触发过就不再补：记录的是“场次日期”，不是“今天”，跨零点补响不会顶掉今晚那一场
-            if (rule.LastTriggeredDate.Date >= scheduled.Date) continue;
-            DateTime fireDay = scheduled.Date;
-            bool dayMatches = rule.DayMode == ClockDayMode.EveryDay ||
-                (rule.DayMode == ClockDayMode.Weekdays && fireDay.DayOfWeek >= DayOfWeek.Monday && fireDay.DayOfWeek <= DayOfWeek.Friday) ||
-                (rule.DayMode == ClockDayMode.SpecificDate && rule.SpecificDate.Date == fireDay);
-            if (!dayMatches) continue;
+                (rule.RepeatMode == ClockRepeatMode.Once && rule.LastTriggeredDate != DateTime.MinValue)) continue;
+            // 宽限窗口补触发：休眠/未运行跨过设定分钟后，只要还在 10 分钟内就补一次。
+            // 同时检查“今天”和“昨天”两个计划日：凌晨 00:00–00:09 仍可补响前一天 23:50–23:59 的提醒。
+            DateTime? dueDay = FindDueRuleDay(rule, now);
+            if (dueDay == null) continue;
+            DateTime ruleDay = dueDay.Value;
+            // 计划日当天被“今日不再提醒”关闭过，则不补响该日提醒
+            if (_cfg.DisabledForDate.Date == ruleDay) continue;
             if (rule.DisplaySeconds <= 0)
             {
                 // 显示时长为 0 的规则说了等于没说，不标记已触发，留到下次编辑
                 ConfigStore.Log("提醒显示时长为 0，已跳过：" + rule.Text);
                 continue;
             }
-            rule.LastTriggeredDate = fireDay;
+            // 标记为“计划日”而不是当前日期：跨零点补响后仍按前一日去重，不会重复触发
+            rule.LastTriggeredDate = ruleDay;
             _pendingRules.Enqueue(rule);
             enqueued = true;
         }
@@ -1520,6 +1514,24 @@ public class MainForm : Form
             ConfigStore.Save(_cfg);
             StartClockRule(_pendingRules.Dequeue(), isTest: false);
         }
+    }
+
+    /// <summary>返回当前处于触发窗口内的计划日（今天或昨天），不在窗口内返回 null</summary>
+    private static DateTime? FindDueRuleDay(ClockRule rule, DateTime now)
+    {
+        for (int offset = 0; offset <= 1; offset++)
+        {
+            DateTime day = now.Date.AddDays(-offset);
+            if (rule.LastTriggeredDate.Date == day) continue;
+            DateTime scheduled = day.AddMinutes(rule.TimeMinutes);
+            if (now < scheduled) continue;
+            if ((now - scheduled).TotalMinutes > MissedGraceMinutes) continue;
+            bool dayMatches = rule.DayMode == ClockDayMode.EveryDay ||
+                (rule.DayMode == ClockDayMode.Weekdays && day.DayOfWeek >= DayOfWeek.Monday && day.DayOfWeek <= DayOfWeek.Friday) ||
+                (rule.DayMode == ClockDayMode.SpecificDate && rule.SpecificDate.Date == day);
+            if (dayMatches) return day;
+        }
+        return null;
     }
 
     private void AnimateOverlays()
@@ -1543,30 +1555,7 @@ public class MainForm : Form
         }
 
         UpdateMouseAvoidance();
-        if (_avoidCanvasActive)
-        {
-            float next = _avoidProgress + (_avoidUnfolding ? -0.05f : 0.05f);
-            _avoidProgress = JsonMini.Clamp(next, 0f, 1f);
-            _forceRedraw = true;
-            if (_avoidUnfolding && _avoidProgress <= 0f)
-            {
-                Bounds = new Rectangle(_baseLocation, new Size(_avoidBaseWidth, _avoidBaseHeight));
-                _avoidCanvasActive = false;
-                _avoidCompact = false;
-                _avoidUnfolding = false;
-                if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
-                _forceRedraw = true;
-                RenderFrame();
-            }
-            else if (!_avoidUnfolding && _avoidProgress >= 1f)
-            {
-                Bounds = new Rectangle(_avoidTileScreenLocation, new Size(_avoidTileSize, _avoidTileSize));
-                _avoidCanvasActive = false;
-                _avoidCompact = true;
-                _forceRedraw = true;
-            }
-        }
-        if (_avoidCanvasActive || _avoidCompact || _activeClockRule != null)
+        if (_avoidCompact || _activeClockRule != null)
         {
             RenderFrame();
         }
@@ -1578,7 +1567,7 @@ public class MainForm : Form
     {
         bool bannerScrolling = _activeClockRule != null && _activeClockRule.BannerScroll
             && _bannerTextWidth > 0 && _bannerWindow != null;
-        bool animating = _noticeClosing || _avoidCanvasActive || bannerScrolling
+        bool animating = _noticeClosing || bannerScrolling
             || (_activeClockRule != null && _noticeProgress < 1f);
         if (animating)
         {
@@ -1673,7 +1662,7 @@ public class MainForm : Form
         var point = new Point(cursor.X, cursor.Y);
 
         // 还原之后必须先「离开再进入」，否则鼠标停在原处会在展开瞬间再次触发折叠…
-        if (!_avoidCompact && !_avoidCanvasActive && _avoidRearmPending && !Bounds.Contains(point))
+        if (!_avoidCompact && _avoidRearmPending && !Bounds.Contains(point))
             _avoidRearmPending = false;
 
         if (_avoidCompact)
@@ -1685,9 +1674,6 @@ public class MainForm : Form
             if (!_cfg.MouseAvoidance || (!inside && DateTime.Now >= _avoidHideAfter))
             {
                 _avoidCompact = false;
-                _avoidCanvasActive = false;
-                _avoidUnfolding = false;
-                _avoidProgress = 0f;
                 Bounds = new Rectangle(_baseLocation, new Size(_avoidBaseWidth, _avoidBaseHeight));
                 if (_resizeDeferred) { _resizeDeferred = false; RecalcSize(); _baseLocation = Location; }
                 _avoidRearmPending = true;
@@ -1697,13 +1683,7 @@ public class MainForm : Form
             return;
         }
 
-        if (_avoidCanvasActive && !_cfg.MouseAvoidance && !_avoidUnfolding)
-        {
-            BeginAvoidUnfold();
-            return;
-        }
-
-        if (!_avoidCanvasActive && !_avoidCompact && !_avoidRearmPending && _cfg.MouseAvoidance && Bounds.Contains(point))
+        if (!_avoidCompact && !_avoidRearmPending && _cfg.MouseAvoidance && Bounds.Contains(point))
         {
             _baseLocation = Location;
             _avoidBaseWidth = Width;
@@ -1732,37 +1712,12 @@ public class MainForm : Form
             int tileScreenX = dirRight ? _baseLocation.X + _avoidBaseWidth : _baseLocation.X - _avoidTileSize;
             int tileScreenY = dirUp ? _baseLocation.Y - _avoidTileSize : _baseLocation.Y + _avoidBaseHeight;
             _avoidTileScreenLocation = new Point(tileScreenX, tileScreenY);
+            Bounds = new Rectangle(_avoidTileScreenLocation, new Size(_avoidTileSize, _avoidTileSize));
+            _avoidCompact = true;
             _avoidHideAfter = DateTime.Now.AddSeconds(_cfg.MouseAvoidanceDelaySeconds);
-            // 折叠也走一遍动画：以前是瞬间跳到小方块，展开却有动画，同一次交互两种观感
-            BeginAvoidAnimation(unfolding: false);
+            _forceRedraw = true;
         }
 
-    }
-
-    private void BeginAvoidUnfold()
-    {
-        BeginAvoidAnimation(unfolding: true);
-    }
-
-    /// <summary>躲避动画的画布准备：时钟与折叠方块都在同一张画布上，进度 0=完整时钟、1=折叠方块</summary>
-    private void BeginAvoidAnimation(bool unfolding)
-    {
-        int canvasX = Math.Min(_baseLocation.X, _avoidTileScreenLocation.X);
-        int canvasY = Math.Min(_baseLocation.Y, _avoidTileScreenLocation.Y);
-        int canvasRight = Math.Max(_baseLocation.X + _avoidBaseWidth, _avoidTileScreenLocation.X + _avoidTileSize);
-        int canvasBottom = Math.Max(_baseLocation.Y + _avoidBaseHeight, _avoidTileScreenLocation.Y + _avoidTileSize);
-        _avoidSourceX = _baseLocation.X - canvasX;
-        _avoidSourceY = _baseLocation.Y - canvasY;
-        _avoidTileX = _avoidTileScreenLocation.X - canvasX;
-        _avoidTileY = _avoidTileScreenLocation.Y - canvasY;
-        _avoidCompact = false;
-        _avoidCanvasActive = true;
-        _avoidUnfolding = unfolding;
-        _avoidProgress = unfolding ? 1f : 0f;
-        Bounds = new Rectangle(canvasX, canvasY, canvasRight - canvasX, canvasBottom - canvasY);
-        _forceRedraw = true;
-        UpdateMotionTimer();
-        RenderFrame();
     }
 
     private void RenderFrame()
@@ -1811,26 +1766,11 @@ public class MainForm : Form
             g.Clear(Color.Transparent);
             // 防烧屏微偏移：整体内容平移 1~2px，背景填充外扩同样幅度避免出现透明缝；
             // 躲避折叠/动画期间不偏移，避免贴边的折叠方块被画布边缘裁掉一条
-            if (_cfg.PixelShiftEnabled && !_avoidCompact && !_avoidCanvasActive) g.TranslateTransform(_shiftX, _shiftY);
+            if (_cfg.PixelShiftEnabled && !_avoidCompact) g.TranslateTransform(_shiftX, _shiftY);
 
             if (_avoidCompact)
             {
                 DrawFoldedTile(g, 0, 0, _avoidTileSize, 1f);
-            }
-            else if (_avoidCanvasActive)
-            {
-                var source = new Rectangle(_avoidSourceX, _avoidSourceY, _avoidBaseWidth, _avoidBaseHeight);
-                float t = _avoidProgress * _avoidProgress * (3f - 2f * _avoidProgress);
-                using (var clip = CreateWipePath(source, t,
-                    _avoidTileX < _avoidSourceX, _avoidTileY < _avoidSourceY))
-                {
-                    var state = g.Save();
-                    g.SetClip(clip, CombineMode.Intersect);
-                    // 动画期间也要画时钟本体，否则展开时先看到一块没有数字的空白矩形
-                    DrawClockContent(g, source, drawTime: true);
-                    g.Restore(state);
-                }
-                DrawFoldedTile(g, _avoidTileX, _avoidTileY, _avoidTileSize, t);
             }
             else
             {
@@ -2091,40 +2031,6 @@ public class MainForm : Form
         g.DrawString(text, font, brush, drawX, y, StringFormat.GenericTypographic);
     }
 
-    private static GraphicsPath CreateWipePath(Rectangle source, float progress, bool attachLeft, bool attachTop)
-    {
-        var path = new GraphicsPath();
-        float limit = 2f * (1f - JsonMini.Clamp(progress, 0f, 1f));
-        var polygon = new System.Collections.Generic.List<PointF>
-        {
-            new(source.Left, source.Top), new(source.Right, source.Top),
-            new(source.Right, source.Bottom), new(source.Left, source.Bottom),
-        };
-        var clipped = new System.Collections.Generic.List<PointF>();
-        for (int i = 0; i < polygon.Count; i++)
-        {
-            PointF current = polygon[i];
-            PointF previous = polygon[(i + polygon.Count - 1) % polygon.Count];
-            float currentX = attachLeft ? (current.X - source.Left) / source.Width : (source.Right - current.X) / source.Width;
-            float currentY = attachTop ? (current.Y - source.Top) / source.Height : (source.Bottom - current.Y) / source.Height;
-            float previousX = attachLeft ? (previous.X - source.Left) / source.Width : (source.Right - previous.X) / source.Width;
-            float previousY = attachTop ? (previous.Y - source.Top) / source.Height : (source.Bottom - previous.Y) / source.Height;
-            float currentValue = limit - currentX - currentY;
-            float previousValue = limit - previousX - previousY;
-            bool currentInside = currentValue >= 0f;
-            bool previousInside = previousValue >= 0f;
-            if (currentInside != previousInside)
-            {
-                float fraction = previousValue / (previousValue - currentValue);
-                clipped.Add(new PointF(previous.X + (current.X - previous.X) * fraction,
-                    previous.Y + (current.Y - previous.Y) * fraction));
-            }
-            if (currentInside) clipped.Add(current);
-        }
-        if (clipped.Count >= 3) path.AddPolygon(clipped.ToArray());
-        return path;
-    }
-
     private void DrawFoldedTile(Graphics g, int x, int y, int size, float progress)
     {
         int alpha = JsonMini.Clamp((int)(255 * progress), 0, 255);
@@ -2150,13 +2056,6 @@ public class MainForm : Form
             g.DrawString(compact, tileFont, textBrush, new RectangleF(x, y, size, size), format);
         }
 
-        float junctionX = _avoidTileX < _avoidSourceX ? _avoidSourceX : _avoidSourceX + _avoidBaseWidth;
-        float junctionY = _avoidTileY < _avoidSourceY ? _avoidSourceY : _avoidSourceY + _avoidBaseHeight;
-        int luminance = (299 * tileColor.R + 587 * tileColor.G + 114 * tileColor.B) / 1000;
-        Color crossBase = luminance > 150 ? Color.Black : Color.White;
-        using var crossPen = new Pen(Color.FromArgb(Math.Min(alpha, 100), crossBase), 1f);
-        g.DrawLine(crossPen, junctionX - 5, junctionY, junctionX + 5, junctionY);
-        g.DrawLine(crossPen, junctionX, junctionY - 5, junctionX, junctionY + 5);
     }
 
     /// <summary>通过 UpdateLayeredWindow 推送预乘 alpha…</summary>
@@ -2270,7 +2169,7 @@ public class MainForm : Form
             return;
         }
         // 鼠标躲避折叠/展开期间不改窗口尺寸，等还原后再按最新外观重算
-        if (_avoidCanvasActive || _avoidCompact || _avoidUnfolding)
+        if (_avoidCompact)
         {
             _resizeDeferred = true;
             return;
@@ -2315,7 +2214,7 @@ public class MainForm : Form
     {
         if (!IsHandleCreated) return;
         // 提醒/躲避动画期间位置先记入配置，等回到基准尺寸后再真正应用，避免打乱面板基准
-        if (_activeClockRule != null || _noticeClosing || _avoidCanvasActive || _avoidCompact || _avoidUnfolding)
+        if (_activeClockRule != null || _noticeClosing || _avoidCompact)
         {
             _resizeDeferred = true;
             if (save) ConfigStore.Save(_cfg);
@@ -2363,15 +2262,13 @@ public class MainForm : Form
     {
         base.OnMouseDown(e);
         if (_activeClockRule != null && _activeClockRule.BannerScroll != true) return;
-        if (_avoidCanvasActive || _avoidCompact) _avoidHideAfter = DateTime.Now.AddSeconds(_cfg.MouseAvoidanceDelaySeconds);
+        if (_avoidCompact) _avoidHideAfter = DateTime.Now.AddSeconds(_cfg.MouseAvoidanceDelaySeconds);
         if (e.Button == MouseButtons.Left && !_cfg.MousePierce)
         {
             _dragging = true;
             Point screenPoint = PointToScreen(e.Location);
             if (_avoidCompact)
                 _dragOffset = new Point(screenPoint.X - _avoidTileScreenLocation.X, screenPoint.Y - _avoidTileScreenLocation.Y);
-            else if (_avoidCanvasActive)
-                _dragOffset = new Point(screenPoint.X - (Left + _avoidSourceX), screenPoint.Y - (Top + _avoidSourceY));
             else _dragOffset = e.Location;
         }
     }
@@ -2399,18 +2296,9 @@ public class MainForm : Form
         }
         int x = p.X - _dragOffset.X;
         int y = p.Y - _dragOffset.Y;
-        int canvasX = _avoidCanvasActive ? x - _avoidSourceX : x;
-        int canvasY = _avoidCanvasActive ? y - _avoidSourceY : y;
 
         var wa = VirtualWorkingArea();
-        if (_avoidCanvasActive)
-        {
-            canvasX = JsonMini.Clamp(canvasX, wa.Left, Math.Max(wa.Left, wa.Right - Width));
-            canvasY = JsonMini.Clamp(canvasY, wa.Top, Math.Max(wa.Top, wa.Bottom - Height));
-            x = canvasX + _avoidSourceX;
-            y = canvasY + _avoidSourceY;
-        }
-        else if (!_cfg.AllowOffscreenText)
+        if (!_cfg.AllowOffscreenText)
         {
             x = JsonMini.Clamp(x, wa.Left, Math.Max(wa.Left, wa.Right - Width));
             y = JsonMini.Clamp(y, wa.Top, Math.Max(wa.Top, wa.Bottom - Height));
@@ -2421,7 +2309,7 @@ public class MainForm : Form
             x = JsonMini.Clamp(x, wa.Left - Width + 40, Math.Max(wa.Left, wa.Right - 40));
             y = JsonMini.Clamp(y, wa.Top - Height + 16, Math.Max(wa.Top, wa.Bottom - Height));
         }
-        if (!_avoidCanvasActive && !_cfg.AllowOffscreenText)
+        if (!_cfg.AllowOffscreenText)
         {
             if (Math.Abs(x - wa.Left) < SnapDistance) x = wa.Left;
             if (Math.Abs(y - wa.Top) < SnapDistance) y = wa.Top;
@@ -2433,37 +2321,26 @@ public class MainForm : Form
             if (y > wa.Bottom - Height) y = wa.Bottom - Height;
         }
 
-        if (_avoidCanvasActive)
+        Native.SetWindowPos(Handle, IntPtr.Zero, x, y, 0, 0,
+            Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        if (_activeClockRule?.BannerScroll == true && _bannerWindow != null)
         {
+            // 带始终贴着时钟的上沿或下沿，时钟移动时跟着走；跨屏时同步整条横幅
             _baseLocation = new Point(x, y);
-            Native.SetWindowPos(Handle, IntPtr.Zero, canvasX, canvasY, 0, 0,
-                Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
-            _forceRedraw = true;
-            RenderFrame();
-        }
-        else
-        {
-            Native.SetWindowPos(Handle, IntPtr.Zero, x, y, 0, 0,
-                Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
-            if (_activeClockRule?.BannerScroll == true && _bannerWindow != null)
+            int bandH = _bannerBandHeight > 0 ? _bannerBandHeight : _bannerWindow.Height;
+            var screenObj = Screen.FromPoint(new Point(x + Width / 2, y + Height / 2));
+            var screenRect = screenObj.Bounds;
+            if (_bannerBandRect.X != screenRect.Left || _bannerBandRect.Width != screenRect.Width)
             {
-                // 带始终贴着时钟的上沿或下沿，时钟移动时跟着走；跨屏时同步整条横幅
-                _baseLocation = new Point(x, y);
-                int bandH = _bannerBandHeight > 0 ? _bannerBandHeight : _bannerWindow.Height;
-                var screenObj = Screen.FromPoint(new Point(x + Width / 2, y + Height / 2));
-                var screenRect = screenObj.Bounds;
-                if (_bannerBandRect.X != screenRect.Left || _bannerBandRect.Width != screenRect.Width)
-                {
-                    RefreshActiveBannerStyle();
-                }
-                else
-                {
-                    var screenWa = screenObj.WorkingArea;
-                    int bandTop = _bannerBandAbove ? y - bandH : y + Height;
-                    bandTop = JsonMini.Clamp(bandTop, screenWa.Top, Math.Max(screenWa.Top, screenWa.Bottom - bandH));
-                    _bannerBandRect = new Rectangle(screenRect.Left, bandTop, screenRect.Width, bandH);
-                    _bannerWindow.MoveBand(_bannerBandRect);
-                }
+                RefreshActiveBannerStyle();
+            }
+            else
+            {
+                var screenWa = screenObj.WorkingArea;
+                int bandTop = _bannerBandAbove ? y - bandH : y + Height;
+                bandTop = JsonMini.Clamp(bandTop, screenWa.Top, Math.Max(screenWa.Top, screenWa.Bottom - bandH));
+                _bannerBandRect = new Rectangle(screenRect.Left, bandTop, screenRect.Width, bandH);
+                _bannerWindow.MoveBand(_bannerBandRect);
             }
         }
     }
@@ -2489,11 +2366,11 @@ public class MainForm : Form
             _dragging = false;
             // 拖动后视为自定义位置，坐标实时持久化
             _cfg.Position = PositionPreset.None;
-            _cfg.WindowX = _avoidCanvasActive || _avoidCompact ? _baseLocation.X : Left;
-            _cfg.WindowY = _avoidCanvasActive || _avoidCompact ? _baseLocation.Y : Top;
-            if (!(_avoidCanvasActive || _avoidCompact)) _baseLocation = new Point(_cfg.WindowX, _cfg.WindowY);
+            _cfg.WindowX = _avoidCompact ? _baseLocation.X : Left;
+            _cfg.WindowY = _avoidCompact ? _baseLocation.Y : Top;
+            if (!_avoidCompact) _baseLocation = new Point(_cfg.WindowX, _cfg.WindowY);
             SyncScreenIndex(new Point(_cfg.WindowX, _cfg.WindowY),
-                _avoidCanvasActive || _avoidCompact ? new Size(_avoidBaseWidth, _avoidBaseHeight) : Size);
+                _avoidCompact ? new Size(_avoidBaseWidth, _avoidBaseHeight) : Size);
             ConfigStore.Save(_cfg);
             ConfigStore.Log("时钟位置改变：(" + _cfg.WindowX + "," + _cfg.WindowY + ")");
         }
@@ -2588,11 +2465,9 @@ public class MainForm : Form
         _pendingRules.Clear();
         _repeatNoticeAt = DateTime.MinValue;
         // 折叠/画布状态会改窗口尺寸，先回到基准位置再隐藏
-        if (_avoidCompact || _avoidCanvasActive || _avoidUnfolding)
+        if (_avoidCompact)
         {
             _avoidCompact = false;
-            _avoidCanvasActive = false;
-            _avoidUnfolding = false;
             _avoidRearmPending = false;
             if (_avoidBaseWidth > 0 && _avoidBaseHeight > 0)
                 Bounds = new Rectangle(_baseLocation, new Size(_avoidBaseWidth, _avoidBaseHeight));
@@ -2893,13 +2768,14 @@ public class MainForm : Form
             Native.SWP_NOACTIVATE);
     }
 
-    public void ApplyTopmost(bool on, bool save = true, bool log = true)
+    public void ApplyTopmost(bool on, bool save = true)
     {
+        bool changed = _cfg.Topmost != on || TopMost != on;
         _cfg.Topmost = on;
         // 同步基类属性：CreateParams 只在建窗时读取 TopMost…
         if (TopMost != on) TopMost = on;
-        // 启动时也走这里，但那是还原配置而不是“用户改了设置”，不写日志免得每次启动都留一条噪声
-        if (log) ConfigStore.Log("设置变更：始终置顶=" + on);
+        // 仅在状态真正变化时记日志，避免每次启动都写一条“始终置顶”噪声
+        if (changed) ConfigStore.Log("设置变更：始终置顶=" + on);
         if (IsHandleCreated)
         {
             Native.SetWindowPos(Handle, on ? Native.HWND_TOPMOST : Native.HWND_NOTOPMOST,
@@ -2913,6 +2789,8 @@ public class MainForm : Form
     {
         _cfg.ShowSeconds = on;
         ConfigStore.Log("设置变更：显示秒数=" + on);
+        // 从分钟对齐切到秒级刷新时，上一次心跳可能是近一分钟前；重置基准，避免看门狗把这次正常切换误记成“刷新延迟”
+        _lastTickAt = DateTime.Now;
         UpdateTickInterval();
         RecalcSize();
         _forceRedraw = true;
